@@ -160,7 +160,7 @@ public final class StunManager implements Listener {
         if (!isStunned(e.getPlayer())) return;
         // 被定前扔出的末影珍珠落地、传送命令等都不改变位置
         switch (e.getCause()) {
-            case ENDER_PEARL, CHORUS_FRUIT, COMMAND, PLUGIN -> e.setCancelled(true);
+            case ENDER_PEARL, COMMAND, PLUGIN -> e.setCancelled(true);
             default -> { }
         }
     }

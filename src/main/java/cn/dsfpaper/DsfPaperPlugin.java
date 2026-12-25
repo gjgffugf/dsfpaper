@@ -102,7 +102,7 @@ public final class DsfPaperPlugin extends JavaPlugin {
             if (dist > maxDistance || dist < 0.001) continue;
             double dot = dir.dot(delta.clone().normalize());
             if (dot < 0.98) continue;
-            if (target.getBoundingBox().rayTrace(eye, dir, maxDistance) == null) continue;
+            if (target.getBoundingBox().rayTrace(eye.toVector(), dir, maxDistance) == null) continue;
             if (requireSight && blockedBefore(eye, dir, dist, maxDistance)) continue;
             double angle = Math.acos(Math.min(1.0, Math.max(-1.0, dot)));
             if (angle < bestAngle) { bestAngle = angle; best = target; }
