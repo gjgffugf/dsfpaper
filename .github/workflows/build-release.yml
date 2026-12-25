@@ -79,6 +79,9 @@ jobs:
               if not os.path.exists(name):
                   continue
               text = open(name, encoding='utf-8', errors='ignore').read()
+              if name == 'probe.log':
+                  parts.append('=== ' + name + ' ===\n' + text[:25000])
+                  continue
               keep = [l for l in text.splitlines()
                       if any(k in l for k in ('[ERROR]', 'error:', 'BUILD FAILURE',
                                               'Failed to execute goal', 'FAILURE:', 'What went wrong',
