@@ -55,7 +55,6 @@ public final class DsfPaperMod implements ModInitializer {
     private static final Map<UUID, Long> FROZEN_UNTIL = new HashMap<>();
     private static final Map<UUID, Long> COOLDOWN = new HashMap<>();
     private static final Set<UUID> TRACKING = new HashSet<>();
-    private static boolean receiversRegistered;
 
     private static final class PlayerStun {
         ServerPlayer player;
@@ -68,17 +67,15 @@ public final class DsfPaperMod implements ModInitializer {
         DsfPaperItems.init();
         DsfPaperPayloads.register();
 
-        ServerLifecycleEvents.SERVER_STARTED.register(server -> {
-            DsfPaperVisuals.setServer(server);
-            if (receiversRegistered) return;
-            receiversRegistered = true;
-            ServerPlayNetworking.registerGlobalReceiver(DsfPaperPayloads.TrackToggle.TYPE,
-                    (payload, ctx) -> toggle(ctx.player()));
-            ServerPlayNetworking.registerGlobalReceiver(DsfPaperPayloads.Burst.TYPE,
-                    (payload, ctx) -> burst(ctx.player()));
-            ServerPlayNetworking.registerGlobalReceiver(DsfPaperPayloads.Fire.TYPE,
-                    (payload, ctx) -> fire(ctx.player()));
-        });
+        // 必须在 mod 初始化期注册：服务端会在 play 握手时把已注册通道通过
+        // minecraft:register 告知客户端，客户端 ClientPlayNetworking.canSend 才为 true。
+        // 放到 SERVER_STARTED 会晚于内置服务端握手，导致所有通道被判为不可用。
+        ServerPlayNetworking.registerGlobalReceiver(DsfPaperPayloads.TrackToggle.TYPE,
+                (payload, ctx) -> toggle(ctx.player()));
+        ServerPlayNetworking.registerGlobalReceiver(DsfPaperPayloads.Burst.TYPE,
+                (payload, ctx) -> burst(ctx.player()));
+        ServerPlayNetworking.registerGlobalReceiver(DsfPaperPayloads.Fire.TYPE,
+                (payload, ctx) -> fire(ctx.player()));
         ServerLifecycleEvents.SERVER_STOPPING.register(server -> {
             DsfPaperVisuals.cleanup();
             DsfPaperVisuals.clearServer();
@@ -103,7 +100,10 @@ public final class DsfPaperMod implements ModInitializer {
         UseEntityCallback.EVENT.register((player, level, hand, entity, hitResult) ->
                 isPlayerStunned(player) ? InteractionResult.FAIL : InteractionResult.PASS);
 
-        ServerTickEvents.START_SERVER_TICK.register(server -> tick());
+        ServerTickEvents.START_SERVER_TICK.register(server -> {
+            DsfPaperVisuals.setServer(server); // 不依赖生命周期事件时序
+            tick();
+        });
         LOG.info("DsfPaper 单运行模式已就绪（完整视觉，离线单人可独立游玩）");
     }
 
@@ -129,7 +129,11 @@ public final class DsfPaperMod implements ModInitializer {
         long now = System.currentTimeMillis();
         Long cd = COOLDOWN.get(p.getUUID());
         int seconds = stun ? 10 : 14;
-        if (cd != null && now < cd) return;
+        if (cd != null && now < cd) {
+            p.displayClientMessage(Component.literal(
+                    "§7符咒冷却 " + String.format("%.1fs", (cd - now) / 1000.0)), true);
+            return;
+        }
 
         stack.shrink(1); // 无论命中与否都消耗 1 张
         COOLDOWN.put(p.getUUID(), now + seconds * 1000L);
@@ -143,9 +147,9 @@ public final class DsfPaperMod implements ModInitializer {
                 if (t != null && !t.isRemoved()) apply(t, p);
             });
         } else {
-            ServerPlayer target = TRACKING.contains(p.getUUID()) ? findScreenTarget(p) : null;
+            LivingEntity target = TRACKING.contains(p.getUUID()) ? findScreenTarget(p) : null;
             Vec3 fallback = rayEnd(p, RANGE);
-            final ServerPlayer t = target;
+            final LivingEntity t = target;
             DsfPaperVisuals.launchHoming(p, t, fallback, () -> {
                 if (t != null && !t.isRemoved()) apply(t, p);
             });
@@ -219,18 +223,32 @@ public final class DsfPaperMod implements ModInitializer {
             }
         }
         DsfPaperVisuals.tick(now);
-
-        // 追踪指标：屏幕内、无遮挡、离准星最近的玩家，头顶显示向下箭头
-        for (UUID id : new HashSet<>(TRACKING)) {
-            ServerPlayer viewer = viewerOf(id);
-            if (viewer == null) continue;
-            DsfPaperVisuals.setArrowTarget(viewer, findScreenTarget(viewer));
-        }
+        tickIndicators(now);
     }
 
-    private static ServerPlayer viewerOf(UUID id) {
+    /** 每 tick 刷新：追踪箭头指向 + 冷却读条提示 + 指标 HUD */
+    private static void tickIndicators(long now) {
         net.minecraft.server.MinecraftServer server = DsfPaperVisuals.server();
-        return server == null ? null : server.getPlayerList().getPlayer(id);
+        if (server == null) return;
+        for (ServerPlayer p : server.getPlayerList().getPlayers()) {
+            if (isPlayerStunned(p)) continue; // 「定 X.Xs」由 Visuals 负责
+            boolean tracking = TRACKING.contains(p.getUUID());
+            LivingEntity target = tracking ? findScreenTarget(p) : null;
+            if (tracking) DsfPaperVisuals.setArrowTarget(p, target);
+
+            ItemStack hand = p.getMainHandItem();
+            boolean holding = hand.getItem() == DsfPaperItems.STUN
+                    || hand.getItem() == DsfPaperItems.TRACK;
+            Long cd = COOLDOWN.get(p.getUUID());
+            if (holding && cd != null && now < cd) {
+                p.displayClientMessage(Component.literal(
+                        "§7符咒冷却 " + String.format("%.1fs", (cd - now) / 1000.0)), true);
+            } else if (tracking) {
+                p.displayClientMessage(Component.literal(target == null
+                        ? "§6追踪指标 §e开启 §7· 屏幕内无可见目标"
+                        : "§6追踪指标 §e开启 §7· 指向 " + target.getName().getString()), true);
+            }
+        }
     }
 
     private static void toggle(ServerPlayer p) {
@@ -252,7 +270,11 @@ public final class DsfPaperMod implements ModInitializer {
 
         long now = System.currentTimeMillis();
         Long cd = COOLDOWN.get(p.getUUID());
-        if (cd != null && now < cd) return;
+        if (cd != null && now < cd) {
+            p.displayClientMessage(Component.literal(
+                    "§7符咒冷却 " + String.format("%.1fs", (cd - now) / 1000.0)), true);
+            return;
+        }
         stack.setCount(0); // 直接使用一整组
         COOLDOWN.put(p.getUUID(), now + 10_000L);
         p.getCooldowns().addCooldown(new ItemStack(Items.ENDER_PEARL), 200);
@@ -280,25 +302,38 @@ public final class DsfPaperMod implements ModInitializer {
         return FROZEN_MOBS.containsKey(e.getUUID()) || PLAYER_STUNS.containsKey(e.getUUID());
     }
 
-    /** 屏幕内、无遮挡、离准星最近（夹角最小）的玩家 */
-    private static ServerPlayer findScreenTarget(ServerPlayer viewer) {
+    /** 屏幕内、无遮挡、离准星最近（夹角最小）的目标：优先玩家，单人时回退到生物 */
+    private static LivingEntity findScreenTarget(ServerPlayer viewer) {
         Vec3 eye = viewer.getEyePosition();
         Vec3 dir = viewer.getViewVector(1.0f).normalize();
-        ServerPlayer best = null;
-        double bestDot = 0.6;
         net.minecraft.server.MinecraftServer server = DsfPaperVisuals.server();
         if (server == null) return null;
+        LivingEntity best = null;
+        double bestDot = 0.6;
         for (ServerPlayer t : server.getPlayerList().getPlayers()) {
-            if (t == viewer || t.isRemoved() || t.level() != viewer.level()) continue;
-            Vec3 delta = t.getEyePosition().subtract(eye);
-            double dist = delta.length();
-            if (dist > RANGE || dist < 0.001) continue;
-            double dot = dir.dot(delta.normalize());
-            if (dot <= bestDot || blockedBefore(viewer, eye, t.getEyePosition(), dist)) continue;
-            bestDot = dot;
-            best = t;
+            double s = screenScore(viewer, eye, dir, t);
+            if (s > bestDot) { bestDot = s; best = t; }
+        }
+        if (best != null) return best;
+        double r = RANGE;
+        for (LivingEntity t : viewer.level().getEntitiesOfClass(LivingEntity.class,
+                new AABB(eye.x - r, eye.y - r, eye.z - r, eye.x + r, eye.y + r, eye.z + r))) {
+            double s = screenScore(viewer, eye, dir, t);
+            if (s > bestDot) { bestDot = s; best = t; }
         }
         return best;
+    }
+
+    /** 返回视线方向点积作为「离准星多近」得分，-1 表示不合格 */
+    private static double screenScore(ServerPlayer viewer, Vec3 eye, Vec3 dir, LivingEntity t) {
+        if (t == viewer || t.isRemoved() || t.level() != viewer.level()) return -1;
+        Vec3 delta = t.getEyePosition().subtract(eye);
+        double dist = delta.length();
+        if (dist > RANGE || dist < 0.001) return -1;
+        double dot = dir.dot(delta.normalize());
+        if (dot <= 0.6) return -1;
+        if (blockedBefore(viewer, eye, t.getEyePosition(), dist)) return -1;
+        return dot;
     }
 
     /** 找出准星对准的任意生物（含玩家），要求无方块遮挡 */

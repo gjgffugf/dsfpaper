@@ -260,7 +260,12 @@ public final class StunManager implements Listener {
 
         long now = System.currentTimeMillis();
         Long cd = cooldown.get(p.getUniqueId());
-        if (cd != null && now < cd) return;
+        if (cd != null && now < cd) {
+            p.sendActionBar(Component.text(
+                    "符咒冷却 " + String.format("%.1fs", (cd - now) / 1000.0))
+                    .color(NamedTextColor.GRAY));
+            return;
+        }
 
         int amount = item.getAmount();
         if (amount >= 60) {

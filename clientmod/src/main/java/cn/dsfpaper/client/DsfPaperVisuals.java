@@ -75,7 +75,7 @@ public final class DsfPaperVisuals {
     private static final List<Orbit> ORBITS = new ArrayList<>();
     private static final List<Homing> HOMINGS = new ArrayList<>();
     private static final Map<UUID, StunVisual> STUN_VISUALS = new HashMap<>();
-    private static final Map<UUID, UUID> ARROW_TARGETS = new HashMap<>();
+    private static final Map<UUID, Entity> ARROW_TARGETS = new HashMap<>();
     private static final Map<UUID, Display.ItemDisplay> ARROWS = new HashMap<>();
     private static net.minecraft.server.MinecraftServer SERVER;
 
@@ -182,14 +182,14 @@ public final class DsfPaperVisuals {
     }
 
     /** 目标头顶的向下箭头；传 null 移除 */
-    public static void setArrowTarget(ServerPlayer viewer, ServerPlayer target) {
+    public static void setArrowTarget(ServerPlayer viewer, Entity target) {
         UUID id = viewer.getUUID();
         if (target == null) {
             ARROW_TARGETS.remove(id);
             Display.ItemDisplay old = ARROWS.remove(id);
             if (old != null) old.discard();
         } else {
-            ARROW_TARGETS.put(id, target.getUUID());
+            ARROW_TARGETS.put(id, target);
         }
     }
 
@@ -328,10 +328,10 @@ public final class DsfPaperVisuals {
     }
 
     private static void tickArrows(long now) {
-        for (Map.Entry<UUID, UUID> entry : new HashMap<>(ARROW_TARGETS).entrySet()) {
+        for (Map.Entry<UUID, Entity> entry : new HashMap<>(ARROW_TARGETS).entrySet()) {
             UUID viewerId = entry.getKey();
             ServerPlayer viewer = viewerOf(viewerId);
-            ServerPlayer target = viewerOf(entry.getValue());
+            Entity target = entry.getValue();
             Display.ItemDisplay arrow = ARROWS.get(viewerId);
             if (viewer == null || target == null || viewer.isRemoved() || target.isRemoved()
                     || viewer.level() != target.level()) {

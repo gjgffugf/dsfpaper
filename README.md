@@ -147,3 +147,9 @@ Paper **1.21.11** / Java 21 插件。两类符咒本质物品 id 都是 `minecra
   与插件侧 `Visuals` 同参数同节奏；停服时统一清理，不会残留到存档里。
 - 单机「禁指令」用 mixin 拦截 `handleChatCommand` / `handleSignedChatCommand`，普通聊天包不拦截；
   金色边框粒子与箭头实体在局域网开放时可能被附近玩家看到（单人世界只有自己）。
+- C2S 接收器与 `PayloadTypeRegistry` 必须在 mod 初始化期注册：服务端在 play 握手时把已注册通道
+  通过 `minecraft:register` 告知客户端，注册太晚会让 `ClientPlayNetworking.canSend` 全为 false，
+  表现为 V 键、左键发射、冷却与指标同时失灵。单机另绕开握手判定直发，联机仍按通道可用性静默处理。
+- 冷却提示：除末影珍珠冷却读条外，手持符咒且在冷却中时 ActionBar 持续显示「符咒冷却 X.Xs」；
+  追踪指标开启时显示「追踪指标 开启 · 指向 XXX」。单人无其他玩家时指标会回退到屏幕内无遮挡生物，
+  保证离线也能看到向下箭头并可用追踪符咒定住它们。

@@ -7,6 +7,7 @@ import net.fabricmc.fabric.api.client.keybinding.v1.KeyBindingHelper;
 import net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking;
 import net.minecraft.client.KeyMapping;
 import net.minecraft.client.Minecraft;
+import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
 import net.minecraft.resources.Identifier;
 import net.minecraft.world.item.ItemStack;
 import org.lwjgl.glfw.GLFW;
@@ -38,13 +39,29 @@ public final class DsfPaperClient implements ClientModInitializer {
 
         ClientTickEvents.END_CLIENT_TICK.register(client -> {
             while (trackKey.consumeClick()) {
-                // 服务端未装插件且非单运行时静默忽略，绝不报错
-                if (ClientPlayNetworking.canSend(DsfPaperPayloads.TrackToggle.TYPE)) {
-                    ClientPlayNetworking.send(new DsfPaperPayloads.TrackToggle());
+                // 单机内置服务端与客户端同进程，接收器必然已注册，直接发；
+                // 联机时才用 canSend 判断插件是否声明了通道。
+                if (client.hasSingleplayerServer()
+                        || ClientPlayNetworking.canSend(DsfPaperPayloads.TrackToggle.TYPE)) {
+                    safeSend(new DsfPaperPayloads.TrackToggle());
                 }
             }
             tickAttack(client);
         });
+    }
+
+    /** 单机绕开通道握手判定，联机保持静默不可用语义 */
+    private static <T extends CustomPacketPayload> boolean sendable(
+            Minecraft client, CustomPacketPayload.Type<T> type) {
+        return client.hasSingleplayerServer() || ClientPlayNetworking.canSend(type);
+    }
+
+    private static void safeSend(CustomPacketPayload payload) {
+        try {
+            ClientPlayNetworking.send(payload);
+        } catch (Throwable ignored) {
+            // 连接尚未进入 play 阶段等情况下静默忽略，不影响客户端启动
+        }
     }
 
     /** 左键边沿触发单次使用；60+ 普通符咒改为长按 2 秒大招 */
@@ -58,12 +75,12 @@ public final class DsfPaperClient implements ClientModInitializer {
         boolean down = client.options.keyAttack.isDown();
 
         if (stun && hand.getCount() >= 60) {
-            if (client.options.keyAttack.isDown()) {
+            if (down) {
                 if (burstSent) return;
                 if (++holdTicks >= 40) {
                     burstSent = true;
-                    if (ClientPlayNetworking.canSend(DsfPaperPayloads.Burst.TYPE)) {
-                        ClientPlayNetworking.send(new DsfPaperPayloads.Burst());
+                    if (sendable(client, DsfPaperPayloads.Burst.TYPE)) {
+                        safeSend(new DsfPaperPayloads.Burst());
                     }
                 }
             } else { holdTicks = 0; burstSent = false; }
@@ -73,8 +90,8 @@ public final class DsfPaperClient implements ClientModInitializer {
         holdTicks = 0; burstSent = false;
 
         if (down && !prevAttack && (stun || track)) {
-            if (ClientPlayNetworking.canSend(DsfPaperPayloads.Fire.TYPE)) {
-                ClientPlayNetworking.send(new DsfPaperPayloads.Fire());
+            if (sendable(client, DsfPaperPayloads.Fire.TYPE)) {
+                safeSend(new DsfPaperPayloads.Fire());
             }
         }
         prevAttack = down;
