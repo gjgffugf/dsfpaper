@@ -18,6 +18,7 @@ public final class DsfPaperPayloads {
         registered = true;
         PayloadTypeRegistry.playC2S().register(TrackToggle.TYPE, TrackToggle.CODEC);
         PayloadTypeRegistry.playC2S().register(Burst.TYPE, Burst.CODEC);
+        PayloadTypeRegistry.playC2S().register(Fire.TYPE, Fire.CODEC);
     }
 
     /** 发到 dsfpaper:track 的空切换信号（V 键） */
@@ -26,6 +27,16 @@ public final class DsfPaperPayloads {
         public static final Type<TrackToggle> TYPE = new Type<>(CHANNEL);
         public static final StreamCodec<RegistryFriendlyByteBuf, TrackToggle> CODEC =
                 StreamCodec.unit(new TrackToggle());
+
+        @Override public Type<? extends CustomPacketPayload> type() { return TYPE; }
+    }
+
+    /** 单次左键使用信号（联机由插件接管，单机由内置服务端处理） */
+    public record Fire() implements CustomPacketPayload {
+        public static final Identifier CHANNEL = Identifier.fromNamespaceAndPath("dsfpaper", "fire");
+        public static final Type<Fire> TYPE = new Type<>(CHANNEL);
+        public static final StreamCodec<RegistryFriendlyByteBuf, Fire> CODEC =
+                StreamCodec.unit(new Fire());
 
         @Override public Type<? extends CustomPacketPayload> type() { return TYPE; }
     }

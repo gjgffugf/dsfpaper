@@ -1,0 +1,14 @@
+{
+  "required": true,
+  "minVersion": "0.8",
+  "package": "cn.dsfpaper.client.mixin",
+  "compatibilityLevel": "JAVA_21",
+  "mixins": [
+    "DisplayAccess",
+    "ItemDisplayAccess",
+    "ServerGamePacketListenerMixin"
+  ],
+  "injectors": {
+    "defaultRequire": 1
+  }
+}
