@@ -133,7 +133,7 @@ public final class DsfPaperPlugin extends JavaPlugin {
         if (!command.getName().equalsIgnoreCase("dsf")) return false;
         if (args.length == 0 || args[0].equalsIgnoreCase("help")) {
             sender.sendMessage("§6===== DsfPaper 定身符咒 =====");
-            sender.sendMessage("§e/dsf track §7切换追踪指标（V 键通道 / F 键兜底）");
+            sender.sendMessage("§e/dsf track §7切换追踪指标（客户端 mod 按 V 或命令）");
             sender.sendMessage("§e/dsf give <stun|track> [数量] §7发放符咒");
             return true;
         }

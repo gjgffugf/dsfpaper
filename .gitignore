@@ -1,4 +1,11 @@
 target/
+dist/
+clientmod/build/
+clientmod/.gradle/
+.gradle/
+build.log
+mod-build.log
+plugin-build.log
 .idea/
 *.iml
 .classpath

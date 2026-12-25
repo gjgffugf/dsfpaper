@@ -8,11 +8,18 @@ Paper **1.21.11** / Java 21 插件。两类符咒本质物品 id 都是 `minecra
 推送到 `main` / `master`（或手动 `workflow_dispatch`）会触发
 `.github/workflows/build-release.yml`：
 
-1. `actions/setup-java` 装 JDK 21，`mvn -B -ntp clean package`
-2. 用 `softprops/action-gh-release` 建 Release，tag 为 `v1.0.<run_number>`
-3. 上传 `target/*.jar`（`dsfpaper-1.0.0.jar`）作为附件
+1. `actions/setup-java` 装 JDK 21，Maven 构建服务端插件；`gradle/actions/setup-gradle` 装 Gradle 9.9.0，Fabric Loom 构建客户端 mod
+2. 两个 jar 汇总到 `dist/`，校验数量恰好为 2，上传为 Actions 产物 `dsfpaper-jars`
+3. 用 `softprops/action-gh-release` 建 Release，tag 为 `v1.0.<run_number>`，两个 jar 一起作为附件
 
-服务器只需把 jar 放进 `plugins/`，重启即可；配方、事件监听在 `onEnable` 自动注册。
+**直出两个 jar**：
+
+| jar | 用途 | 放哪 |
+|---|---|---|
+| `dsfpaper-plugin-1.0.0.jar` | 服务端 Paper 1.21.11 插件 | 服务器 `plugins/` |
+| `dsfpaper-clientmod-1.0.0.jar` | 可选 Fabric 客户端 mod（仅监听 V 键） | 客户端 `mods/`（需 Fabric Loader 0.20+、Fabric API 0.141.7+1.21.11） |
+
+服务端插件完全独立运行：重启即注册配方与事件监听，**不要求任何玩家装 mod**。
 
 ## 合成配方
 
@@ -45,13 +52,17 @@ Paper **1.21.11** / Java 21 插件。两类符咒本质物品 id 都是 `minecra
 - 左键发射一张符咒**自动追踪**：可穿墙；目标瞬移（传送、末影珍珠等）后下一 tick 立即改向
 - 命中后施加与上面相同的 7 秒定身效果；未命中也消耗符咒，冷却 **14 秒**
 
-### 关于「按 V 打开追踪指标」
+### 客户端 mod：仅监听 V 键
 
-纯服务端 Bukkit/Paper **无法监听客户端 V 键**（vanilla 不发送按键包），因此提供三种等价入口：
+`clientmod/` 是 Fabric 1.21.11 客户端 mod，**只注册一个 V 键绑定**，不监听其它任何按键、
+不改游戏逻辑。按下 V 时向服务端插件通道 `dsfpaper:track` 发送一次空切换信号，
+服务端插件收到即开关追踪指标。
 
-1. **客户端 Mod**：向插件通道 `dsfpaper:track` 发送任意 plugin message 即切换（推荐给真正要 V 键的场景）
-2. **F 键（切换副手）**：手持追踪符咒时按 F 切换指标，且不会真的换到副手
-3. **命令**：`/dsf track`
+- **不装也没事**：服务器不校验、不强制、不踢人。没装 mod 的玩家依旧会被定身、被追踪、
+  看到所有服务端效果；只是自己缺少 V 键入口，用不了追踪符咒的指标（可用 `/dsf track` 代替）。
+- **装了功能都生效**：V 键切换指标、头顶箭头、自动追踪发射、7 秒定身等全部功能照常工作。
+- 服务端未装 DsfPaper 插件时，mod 检测到通道不可用会静默忽略按键，不报错。
+- 追踪箭头只对开启指标的玩家可见（服务端实体可见性控制），不会糊到别人屏幕上。
 
 ## 命令
 

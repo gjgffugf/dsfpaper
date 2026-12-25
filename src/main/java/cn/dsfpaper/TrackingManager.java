@@ -11,7 +11,6 @@ import org.bukkit.event.EventPriority;
 import org.bukkit.event.Listener;
 import org.bukkit.event.block.Action;
 import org.bukkit.event.player.PlayerInteractEvent;
-import org.bukkit.event.player.PlayerSwapHandItemsEvent;
 import org.bukkit.inventory.ItemStack;
 import org.bukkit.scheduler.BukkitRunnable;
 import org.bukkit.util.Vector;
@@ -37,7 +36,7 @@ public final class TrackingManager implements Listener {
         }.runTaskTimer(plugin, 0L, 1L);
     }
 
-    /** 追踪指标开关（V 键插件通道 / F 键兜底 / 命令共用） */
+    /** 追踪指标开关（客户端 mod 的 V 键通道 / 命令共用；不监听其它按键） */
     void toggle(Player p) {
         if (enabled.remove(p.getUniqueId())) {
             current.remove(p.getUniqueId());
@@ -52,16 +51,6 @@ public final class TrackingManager implements Listener {
     public Player currentTarget(Player p) {
         UUID id = current.get(p.getUniqueId());
         return id == null ? null : Bukkit.getPlayer(id);
-    }
-
-    /** F 键兜底：服务端无法直接监听 V 键，客户端 Mod 可发 dsfpaper:track 通道 */
-    @EventHandler(priority = EventPriority.HIGH)
-    public void onSwap(PlayerSwapHandItemsEvent e) {
-        Player p = e.getPlayer();
-        if (plugin.stun().isStunned(p)) return;
-        if (!plugin.items().isTrack(p.getInventory().getItemInMainHand())) return;
-        e.setCancelled(true);
-        toggle(p);
     }
 
     private void tick() {

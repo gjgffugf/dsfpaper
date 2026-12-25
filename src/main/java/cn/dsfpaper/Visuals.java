@@ -8,12 +8,14 @@ import org.bukkit.entity.Entity;
 import org.bukkit.entity.ItemDisplay;
 import org.bukkit.entity.Player;
 import org.bukkit.inventory.ItemStack;
+import org.bukkit.plugin.Plugin;
 import org.bukkit.scheduler.BukkitRunnable;
 import org.bukkit.util.Transformation;
 import org.bukkit.util.Vector;
 import org.joml.Quaternionf;
 import org.joml.Vector3f;
 
+import java.lang.reflect.Method;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.Iterator;
@@ -139,6 +141,18 @@ public final class Visuals {
         }
     }
 
+    /** 让指示箭头只出现在开启追踪指标的玩家屏幕上 */
+    private void makeViewerOnly(ItemDisplay display, Player viewer) {
+        try {
+            Method m = display.getClass().getMethod("setVisibleByDefault", boolean.class);
+            m.invoke(display, false);
+        } catch (Throwable ignored) { }
+        try {
+            Method m = viewer.getClass().getMethod("showEntity", Plugin.class, Entity.class);
+            m.invoke(viewer, plugin, display);
+        } catch (Throwable ignored) { }
+    }
+
     /** 目标头顶的向下箭头；传 null 移除 */
     void setArrowTarget(Player viewer, Player target) {
         UUID id = viewer.getUniqueId();
@@ -253,6 +267,7 @@ public final class Visuals {
             }
             if (arrow == null || arrow.isDead()) {
                 arrow = spawnDisplay(target.getLocation().add(0, 1.9, 0), plugin.items().arrowItem());
+                makeViewerOnly(arrow, viewer);
                 arrows.put(viewerId, arrow);
             }
             double bob = Math.sin(System.currentTimeMillis() / 200.0) * 0.12;

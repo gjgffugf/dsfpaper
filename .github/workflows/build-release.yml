@@ -23,31 +23,61 @@ jobs:
           java-version: '21'
           cache: maven
 
-      - name: Build with Maven
-        id: build
+      - name: Set up Gradle (Fabric Loom)
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '9.9.0'
+
+      - name: Build server plugin (Maven)
+        id: plugin
         run: |
           set -o pipefail
-          mvn -B -ntp clean package 2>&1 | tee build.log
+          mvn -B -ntp clean package 2>&1 | tee plugin-build.log
+
+      - name: Build client mod (Gradle / Fabric Loom)
+        id: mod
+        working-directory: clientmod
+        run: |
+          set -o pipefail
+          gradle --no-daemon build 2>&1 | tee ../mod-build.log
+
+      - name: Collect exactly two jars
+        run: |
+          mkdir -p dist
+          cp target/*.jar dist/
+          cp clientmod/build/libs/*.jar dist/
+          echo "--- 产物 ---"
+          ls -l dist/
+          count=$(find dist -maxdepth 1 -name '*.jar' | wc -l)
+          test "$count" -eq 2 || { echo "期望 2 个 jar，实际 $count 个"; exit 1; }
 
       - name: Report build errors
-        if: failure() && steps.build.outcome == 'failure'
+        if: failure()
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           python3 - <<'PY'
           import json, os, urllib.request
-          text = open('build.log', encoding='utf-8', errors='ignore').read()
-          keep = [l for l in text.splitlines()
-                  if any(k in l for k in ('[ERROR]', 'error:', 'BUILD FAILURE', 'Failed to execute goal'))]
-          msg = ('\n'.join(keep) or text)[:60000]
+          parts = []
+          for name in ('plugin-build.log', 'mod-build.log'):
+              if not os.path.exists(name):
+                  continue
+              text = open(name, encoding='utf-8', errors='ignore').read()
+              keep = [l for l in text.splitlines()
+                      if any(k in l for k in ('[ERROR]', 'error:', 'BUILD FAILURE',
+                                              'Failed to execute goal', 'FAILURE:', 'What went wrong',
+                                              'Execution failed for task', 'Could not resolve',
+                                              'Cannot find', 'cannot find symbol'))]
+              parts.append('=== ' + name + ' ===\n' + ('\n'.join(keep) or text))
+          msg = ('\n'.join(parts) or '构建失败但无日志')[:60000]
           payload = {
               "name": "maven-build-diagnostics",
               "head_sha": os.environ["GITHUB_SHA"],
               "status": "completed",
               "conclusion": "failure",
               "output": {
-                  "title": "Maven 构建错误",
-                  "summary": "编译输出摘录",
+                  "title": "构建错误",
+                  "summary": "Maven / Gradle 输出摘录",
                   "annotations": [{"path": "pom.xml", "start_line": 1, "end_line": 1,
                                    "annotation_level": "failure", "message": msg}]
               }
@@ -61,16 +91,25 @@ jobs:
           print("report:", urllib.request.urlopen(req).status)
           PY
 
-      - name: Publish jar to Release
+      - name: Upload both jars as Actions artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: dsfpaper-jars
+          path: dist/*.jar
+          if-no-files-found: error
+
+      - name: Publish both jars to Release
         uses: softprops/action-gh-release@v2
         with:
           tag_name: v1.0.${{ github.run_number }}
           name: DsfPaper 自动构建 #${{ github.run_number }}
           body: |
-            Paper 1.21.11 插件自动构建产物。
+            自动构建产物（两个 jar）：
+            - `dsfpaper-plugin-1.0.0.jar`：服务端 Paper 1.21.11 插件
+            - `dsfpaper-clientmod-1.0.0.jar`：可选 Fabric 客户端 mod（仅监听 V 键）
             提交：${{ github.sha }}
             工作流：${{ github.workflow }} #${{ github.run_number }}
-          files: target/*.jar
+          files: dist/*.jar
           draft: false
           prerelease: false
         env:

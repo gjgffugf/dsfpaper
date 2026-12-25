@@ -1,0 +1,17 @@
+{
+  "schemaVersion": 1,
+  "id": "dsfpaperclient",
+  "version": "1.0.0",
+  "name": "DsfPaper Client",
+  "description": "仅监听 V 键切换追踪指标；可选安装，不安装不影响服务器运行",
+  "authors": ["gjgffugf"],
+  "environment": "client",
+  "entrypoints": {
+    "client": ["cn.dsfpaper.client.DsfPaperClient"]
+  },
+  "depends": {
+    "fabricloader": ">=0.20.0",
+    "fabric-api": ">=0.141.7",
+    "minecraft": "~1.21.11"
+  }
+}
