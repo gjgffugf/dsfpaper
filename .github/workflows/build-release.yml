@@ -93,6 +93,8 @@ jobs:
               if name == 'probe.log':
                   parts.append('=== ' + name + ' ===\n' + text[:25000])
                   continue
+              if name == 'mod-build.log':
+                  parts.append('=== ' + name + ' (tail) ===\n' + text[-20000:])
               keep = [l for l in text.splitlines()
                       if any(k in l for k in ('[ERROR]', 'error:', 'BUILD FAILURE',
                                               'Failed to execute goal', 'FAILURE:', 'What went wrong',
