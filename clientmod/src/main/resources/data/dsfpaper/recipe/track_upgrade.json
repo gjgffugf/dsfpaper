@@ -1,0 +1,11 @@
+{
+  "type": "minecraft:crafting_shapeless",
+  "category": "misc",
+  "ingredients": [
+    "dsfpaper:stun_talisman",
+    "minecraft:enchanted_book"
+  ],
+  "result": {
+    "id": "dsfpaper:track_talisman"
+  }
+}

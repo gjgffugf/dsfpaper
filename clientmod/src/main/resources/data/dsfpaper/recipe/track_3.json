@@ -1,0 +1,18 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "category": "misc",
+  "pattern": [
+    "GLG",
+    "SP ",
+    "G G"
+  ],
+  "key": {
+    "G": "minecraft:gold_ingot",
+    "L": "minecraft:enchanted_book",
+    "P": "minecraft:paper",
+    "S": "minecraft:potion"
+  },
+  "result": {
+    "id": "dsfpaper:track_talisman"
+  }
+}

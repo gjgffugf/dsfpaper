@@ -6,6 +6,7 @@ import org.bukkit.Location;
 import org.bukkit.Particle;
 import org.bukkit.entity.Entity;
 import org.bukkit.entity.ItemDisplay;
+import org.bukkit.entity.LivingEntity;
 import org.bukkit.entity.Player;
 import org.bukkit.inventory.ItemStack;
 import org.bukkit.plugin.Plugin;
@@ -37,7 +38,7 @@ public final class Visuals {
     }
 
     private static final class Orbit {
-        Player target;
+        LivingEntity target;
         final List<ItemDisplay> rings = new ArrayList<>();
         int ticksLeft;
         double angle;
@@ -121,7 +122,7 @@ public final class Visuals {
     }
 
     /** 命中后目标周围环绕 10 张黄符 */
-    void startOrbit(Player target, int ticks) {
+    void startOrbit(LivingEntity target, int ticks) {
         stopOrbit(target);
         Orbit o = new Orbit();
         o.target = target;
@@ -131,7 +132,7 @@ public final class Visuals {
         orbits.add(o);
     }
 
-    void stopOrbit(Player target) {
+    void stopOrbit(LivingEntity target) {
         Iterator<Orbit> it = orbits.iterator();
         while (it.hasNext()) {
             Orbit o = it.next();
@@ -212,7 +213,7 @@ public final class Visuals {
         Iterator<Orbit> it = orbits.iterator();
         while (it.hasNext()) {
             Orbit o = it.next();
-            if (--o.ticksLeft <= 0 || !o.target.isOnline()) {
+            if (--o.ticksLeft <= 0 || !o.target.isValid()) {
                 for (ItemDisplay d : o.rings) d.remove();
                 it.remove();
                 continue;

@@ -1,0 +1,17 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "category": "misc",
+  "pattern": [
+    "G G",
+    " PS",
+    "G G"
+  ],
+  "key": {
+    "G": "minecraft:gold_ingot",
+    "P": "minecraft:paper",
+    "S": "minecraft:potion"
+  },
+  "result": {
+    "id": "dsfpaper:stun_talisman"
+  }
+}

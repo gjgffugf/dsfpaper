@@ -7,6 +7,7 @@ import org.bukkit.Material;
 import org.bukkit.NamespacedKey;
 import org.bukkit.command.Command;
 import org.bukkit.command.CommandSender;
+import org.bukkit.entity.LivingEntity;
 import org.bukkit.entity.Player;
 import org.bukkit.inventory.ItemStack;
 import org.bukkit.plugin.java.JavaPlugin;
@@ -27,6 +28,7 @@ public final class DsfPaperPlugin extends JavaPlugin {
     private double stunSeconds;
     private int stunCooldown;
     private int trackCooldown;
+    private double burstRadius;
 
     @Override
     public void onEnable() {
@@ -37,6 +39,7 @@ public final class DsfPaperPlugin extends JavaPlugin {
         stunSeconds = getConfig().getDouble("stun-seconds", 7.0);
         stunCooldown = getConfig().getInt("stun-cooldown-seconds", 10);
         trackCooldown = getConfig().getInt("track-cooldown-seconds", 14);
+        burstRadius = getConfig().getDouble("burst-radius", 35.0);
 
         items = new TalismanItems(this);
         recipes = new Recipes(this);
@@ -76,6 +79,7 @@ public final class DsfPaperPlugin extends JavaPlugin {
     public double stunSeconds() { return stunSeconds; }
     public int stunCooldown() { return stunCooldown; }
     public int trackCooldown() { return trackCooldown; }
+    public double burstRadius() { return burstRadius; }
 
     /** 消耗主手一张符咒（无论是否命中都会调用） */
     public static void consumeOne(Player player, ItemStack item) {
@@ -87,6 +91,33 @@ public final class DsfPaperPlugin extends JavaPlugin {
             hand.setAmount(hand.getAmount() - 1);
             player.getInventory().setItemInMainHand(hand);
         }
+    }
+
+    /** 大招：直接消耗主手一整组 */
+    public static void consumeStack(Player player) {
+        player.getInventory().setItemInMainHand(null);
+    }
+
+    /** 找出准星对准的任意生物（含玩家），可要求无方块遮挡 */
+    public LivingEntity findAimedEntity(Player shooter, double maxDistance, boolean requireSight) {
+        Location eye = shooter.getEyeLocation();
+        Vector dir = eye.getDirection().normalize();
+        LivingEntity best = null;
+        double bestAngle = Double.MAX_VALUE;
+        for (LivingEntity target : shooter.getWorld().getLivingEntities()) {
+            if (target.equals(shooter)) continue;
+            if (target instanceof Player tp && !tp.isOnline()) continue;
+            Vector delta = target.getEyeLocation().toVector().subtract(eye.toVector());
+            double dist = delta.length();
+            if (dist > maxDistance || dist < 0.001) continue;
+            double dot = dir.dot(delta.clone().normalize());
+            if (dot < 0.98) continue;
+            if (target.getBoundingBox().rayTrace(eye.toVector(), dir, maxDistance) == null) continue;
+            if (requireSight && blockedBefore(eye, dir, dist, maxDistance)) continue;
+            double angle = Math.acos(Math.min(1.0, Math.max(-1.0, dot)));
+            if (angle < bestAngle) { bestAngle = angle; best = target; }
+        }
+        return best;
     }
 
     /** 找出准星对准的玩家，可要求无方块遮挡 */

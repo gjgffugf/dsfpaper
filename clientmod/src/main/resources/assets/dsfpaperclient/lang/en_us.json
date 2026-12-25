@@ -1,4 +1,6 @@
 {
   "key.dsfpaper.track": "Toggle Tracking Indicator",
-  "key.category.dsfpaperclient.main": "DsfPaper Talismans"
+  "key.category.dsfpaperclient.main": "DsfPaper Talismans",
+  "item.dsfpaper.stun_talisman": "Stun Talisman",
+  "item.dsfpaper.track_talisman": "Tracking · Stun Talisman"
 }

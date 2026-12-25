@@ -3,10 +3,11 @@
   "id": "dsfpaperclient",
   "version": "1.0.0",
   "name": "DsfPaper Client",
-  "description": "仅监听 V 键切换追踪指标；可选安装，不安装不影响服务器运行",
+  "description": "离线单人可独立运行；仅监听 V 键，支持定住所有生物与大范围定身",
   "authors": ["gjgffugf"],
-  "environment": "client",
+  "environment": "*",
   "entrypoints": {
+    "main": ["cn.dsfpaper.client.DsfPaperMod"],
     "client": ["cn.dsfpaper.client.DsfPaperClient"]
   },
   "depends": {
