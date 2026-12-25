@@ -1,0 +1,14 @@
+{
+  "model": {
+    "type": "minecraft:range_dispatch",
+    "property": "minecraft:custom_model_data",
+    "index": 0,
+    "fallback": { "type": "minecraft:model", "model": "minecraft:item/paper" },
+    "entries": [
+      { "threshold": 1001, "model": { "type": "minecraft:model", "model": "dsfpaper:item/stun_talisman" } },
+      { "threshold": 1002, "model": { "type": "minecraft:model", "model": "dsfpaper:item/track_talisman" } },
+      { "threshold": 1003, "model": { "type": "minecraft:model", "model": "dsfpaper:item/long_talisman" } },
+      { "threshold": 1004, "model": { "type": "minecraft:model", "model": "dsfpaper:item/track_arrow" } }
+    ]
+  }
+}

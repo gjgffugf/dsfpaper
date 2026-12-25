@@ -1,0 +1,17 @@
+name: DsfPaper
+version: 1.0.0
+main: cn.dsfpaper.DsfPaperPlugin
+api-version: '1.21'
+author: gjgffugf
+description: 定身符咒与追踪 · 定身符咒
+
+commands:
+  dsf:
+    description: 符咒主命令
+    aliases: [talisman]
+    usage: /dsf <track|give|help>
+
+permissions:
+  dsf.give:
+    description: 允许发放符咒
+    default: op
