@@ -7,6 +7,7 @@ on:
 
 permissions:
   contents: write
+  checks: write
 
 jobs:
   build:
@@ -23,7 +24,42 @@ jobs:
           cache: maven
 
       - name: Build with Maven
-        run: mvn -B -ntp clean package
+        id: build
+        run: |
+          set -o pipefail
+          mvn -B -ntp clean package 2>&1 | tee build.log
+
+      - name: Report build errors
+        if: failure() && steps.build.outcome == 'failure'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          python3 - <<'PY'
+          import json, os, urllib.request
+          text = open('build.log', encoding='utf-8', errors='ignore').read()
+          keep = [l for l in text.splitlines()
+                  if any(k in l for k in ('[ERROR]', 'error:', 'BUILD FAILURE', 'Failed to execute goal'))]
+          msg = ('\n'.join(keep) or text)[:60000]
+          payload = {
+              "name": "maven-build-diagnostics",
+              "head_sha": os.environ["GITHUB_SHA"],
+              "status": "completed",
+              "conclusion": "failure",
+              "output": {
+                  "title": "Maven 构建错误",
+                  "summary": "编译输出摘录",
+                  "annotations": [{"path": "pom.xml", "start_line": 1, "end_line": 1,
+                                   "annotation_level": "failure", "message": msg}]
+              }
+          }
+          req = urllib.request.Request(
+              "https://api.github.com/repos/" + os.environ["GITHUB_REPOSITORY"] + "/check-runs",
+              data=json.dumps(payload).encode(), method="POST",
+              headers={"Authorization": "Bearer " + os.environ["GH_TOKEN"],
+                       "Accept": "application/vnd.github+json",
+                       "Content-Type": "application/json"})
+          print("report:", urllib.request.urlopen(req).status)
+          PY
 
       - name: Publish jar to Release
         uses: softprops/action-gh-release@v2
