@@ -62,7 +62,7 @@ public final class DsfPaperMod implements ModInitializer {
 
         // 左键对准生物：取消原版攻击，改为消耗 1 张符咒冻结 AI
         AttackEntityCallback.EVENT.register((player, level, hand, entity, hitResult) -> {
-            if (level.isClientSide) return InteractionResult.PASS; // 交给内置服务端处理
+            if (level.isClientSide()) return InteractionResult.PASS; // 交给内置服务端处理
             return onAttack(player, hand, entity);
         });
 
