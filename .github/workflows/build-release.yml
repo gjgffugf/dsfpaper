@@ -48,6 +48,8 @@ jobs:
         run: |
           set -o pipefail
           gradle --no-daemon build 2>&1 | tee ../mod-build.log
+          echo "--- mixin refmap 校验 ---" | tee -a ../mod-build.log
+          unzip -l build/libs/*.jar | grep -i refmap | tee -a ../mod-build.log
 
       - name: Collect exactly two jars
         run: |
