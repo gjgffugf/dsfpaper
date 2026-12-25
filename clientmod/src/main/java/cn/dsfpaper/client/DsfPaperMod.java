@@ -11,6 +11,7 @@ import net.fabricmc.fabric.api.event.player.UseEntityCallback;
 import net.fabricmc.fabric.api.event.player.UseItemCallback;
 import net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking;
 import net.minecraft.network.chat.Component;
+import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.InteractionResult;
@@ -259,7 +260,7 @@ public final class DsfPaperMod implements ModInitializer {
         Vec3 c = p.position();
         double r = BURST_RADIUS;
         AABB box = new AABB(c.x - r, c.y - r, c.z - r, c.x + r, c.y + r, c.z + r);
-        List<Mob> list = new ArrayList<>(p.serverLevel().getEntitiesOfClass(Mob.class, box));
+        List<Mob> list = new ArrayList<>(((ServerLevel) p.level()).getEntitiesOfClass(Mob.class, box));
         list.removeIf(m -> m.distanceTo(p) > r || isFrozen(m));
         list.sort(Comparator.comparingDouble(m -> m.distanceTo(p)));
 
@@ -307,7 +308,7 @@ public final class DsfPaperMod implements ModInitializer {
         Vec3 reach = eye.add(dir.scale(maxDistance));
         LivingEntity best = null;
         double bestAngle = Double.MAX_VALUE;
-        for (LivingEntity target : shooter.serverLevel().getEntitiesOfClass(LivingEntity.class,
+        for (LivingEntity target : ((ServerLevel) shooter.level()).getEntitiesOfClass(LivingEntity.class,
                 new AABB(eye.x - maxDistance, eye.y - maxDistance, eye.z - maxDistance,
                         eye.x + maxDistance, eye.y + maxDistance, eye.z + maxDistance))) {
             if (target == shooter) continue;
@@ -325,7 +326,7 @@ public final class DsfPaperMod implements ModInitializer {
     }
 
     private static boolean blockedBefore(ServerPlayer shooter, Vec3 eye, Vec3 dest, double dist) {
-        BlockHitResult hit = shooter.serverLevel().clip(new ClipContext(eye, dest,
+        BlockHitResult hit = ((ServerLevel) shooter.level()).clip(new ClipContext(eye, dest,
                 ClipContext.Block.COLLIDER, ClipContext.Fluid.NONE, shooter));
         if (hit.getType() == HitResult.Type.MISS) return false;
         return hit.getLocation().distanceTo(eye) < dist - 0.8;
@@ -334,7 +335,7 @@ public final class DsfPaperMod implements ModInitializer {
     private static Vec3 rayEnd(ServerPlayer p, double maxDistance) {
         Vec3 eye = p.getEyePosition();
         Vec3 dir = p.getViewVector(1.0f).normalize();
-        BlockHitResult hit = p.serverLevel().clip(new ClipContext(eye, eye.add(dir.scale(maxDistance)),
+        BlockHitResult hit = ((ServerLevel) p.level()).clip(new ClipContext(eye, eye.add(dir.scale(maxDistance)),
                 ClipContext.Block.COLLIDER, ClipContext.Fluid.NONE, p));
         if (hit.getType() != HitResult.Type.MISS) return hit.getLocation();
         return eye.add(dir.scale(maxDistance));

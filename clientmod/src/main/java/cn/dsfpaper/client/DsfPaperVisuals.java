@@ -107,7 +107,7 @@ public final class DsfPaperVisuals {
 
     /** 六张长黄符边旋转边飞向准星/目标，命中后从使用者位置按顺序渐隐 */
     public static void launchStrips(ServerPlayer caster, Vec3 end, Runnable onHit) {
-        ServerLevel level = caster.serverLevel();
+        ServerLevel level = (ServerLevel) caster.level();
         Vec3 start = caster.getEyePosition();
         Vec3 delta = end.subtract(start);
         double total = delta.length();
@@ -128,7 +128,7 @@ public final class DsfPaperVisuals {
 
     /** 追踪符咒：一张符咒自动追踪，可穿墙，目标瞬移后立即改向 */
     public static void launchHoming(ServerPlayer caster, Entity target, Vec3 fallback, Runnable onHit) {
-        ServerLevel level = caster.serverLevel();
+        ServerLevel level = (ServerLevel) caster.level();
         Homing h = new Homing();
         h.display = spawn(level, caster.getEyePosition(), modelPaper("track_talisman"));
         h.target = target;
