@@ -34,6 +34,22 @@ jobs:
           set -o pipefail
           mvn -B -ntp clean package 2>&1 | tee plugin-build.log
 
+      - name: Probe Fabric Maven (versions)
+        run: |
+          : > probe.log
+          for u in \
+            "net/fabricmc/fabric-loom/maven-metadata.xml" \
+            "net/fabricmc/fabric-loom/1.20.2/fabric-loom-1.20.2.pom" \
+            "net/fabricmc/fabric-loom/net.fabricmc.fabric-loom.gradle.plugin/maven-metadata.xml" \
+            "net/fabricmc/fabric-loom-remap/net.fabricmc.fabric-loom-remap.gradle.plugin/maven-metadata.xml" \
+            "net/fabricmc/fabric-loom-remap/maven-metadata.xml"; do
+            echo "=== $u ===" >> probe.log
+            curl -fsSL --max-time 20 "https://maven.fabricmc.net/$u" >> probe.log 2>&1 \
+              || echo "unavailable" >> probe.log
+            echo >> probe.log
+          done
+          head -c 12000 probe.log
+
       - name: Build client mod (Gradle / Fabric Loom)
         id: mod
         working-directory: clientmod
@@ -59,7 +75,7 @@ jobs:
           python3 - <<'PY'
           import json, os, urllib.request
           parts = []
-          for name in ('plugin-build.log', 'mod-build.log'):
+          for name in ('plugin-build.log', 'mod-build.log', 'probe.log'):
               if not os.path.exists(name):
                   continue
               text = open(name, encoding='utf-8', errors='ignore').read()
