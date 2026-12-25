@@ -7,10 +7,10 @@ import net.fabricmc.fabric.api.client.keybinding.v1.KeyBindingHelper;
 import net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking;
 import net.fabricmc.fabric.api.networking.v1.PayloadTypeRegistry;
 import net.minecraft.client.KeyMapping;
-import net.minecraft.network.FriendlyByteBuf;
+import net.minecraft.network.RegistryFriendlyByteBuf;
 import net.minecraft.network.codec.StreamCodec;
 import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
-import net.minecraft.resources.ResourceLocation;
+import net.minecraft.resources.Identifier;
 import org.lwjgl.glfw.GLFW;
 
 /**
@@ -18,6 +18,9 @@ import org.lwjgl.glfw.GLFW;
  * 不注册其它按键，不改动游戏逻辑；服务器不装/玩家不装都不影响服务端插件运行。
  */
 public final class DsfPaperClient implements ClientModInitializer {
+
+    private static final KeyMapping.Category CATEGORY = KeyMapping.Category.register(
+            Identifier.fromNamespaceAndPath("dsfpaperclient", "main"));
 
     private static KeyMapping trackKey;
 
@@ -30,7 +33,7 @@ public final class DsfPaperClient implements ClientModInitializer {
                 "key.dsfpaper.track",
                 InputConstants.Type.KEYSYM,
                 GLFW.GLFW_KEY_V,
-                "category.dsfpaper"));
+                CATEGORY));
 
         ClientTickEvents.END_CLIENT_TICK.register(client -> {
             while (trackKey.consumeClick()) {
@@ -44,10 +47,10 @@ public final class DsfPaperClient implements ClientModInitializer {
 
     /** 发到服务端插件通道 dsfpaper:track 的空切换信号 */
     public record TrackTogglePayload() implements CustomPacketPayload {
-        public static final ResourceLocation CHANNEL =
-                ResourceLocation.fromNamespaceAndPath("dsfpaper", "track");
+        public static final Identifier CHANNEL =
+                Identifier.fromNamespaceAndPath("dsfpaper", "track");
         public static final Type<TrackTogglePayload> TYPE = new Type<>(CHANNEL);
-        public static final StreamCodec<FriendlyByteBuf, TrackTogglePayload> CODEC =
+        public static final StreamCodec<RegistryFriendlyByteBuf, TrackTogglePayload> CODEC =
                 StreamCodec.unit(new TrackTogglePayload());
 
         @Override
