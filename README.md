@@ -8,7 +8,7 @@ Paper **1.21.11** / Java 21 插件。两类符咒本质物品 id 都是 `minecra
 推送到 `main` / `master`（或手动 `workflow_dispatch`）会触发
 `.github/workflows/build-release.yml`：
 
-1. `actions/setup-java` 装 JDK 21，Maven 构建服务端插件；`gradle/actions/setup-gradle` 装 Gradle 9.9.0，Fabric Loom 构建客户端 mod
+1. JDK 21 + Maven 构建服务端插件；JDK 25（Loom 1.20 运行要求）+ Gradle 9.9.4 / Fabric Loom 1.20-SNAPSHOT 构建客户端 mod（mod 源码按 Java 21 编译）
 2. 两个 jar 汇总到 `dist/`，校验数量恰好为 2，上传为 Actions 产物 `dsfpaper-jars`
 3. 用 `softprops/action-gh-release` 建 Release，tag 为 `v1.0.<run_number>`，两个 jar 一起作为附件
 

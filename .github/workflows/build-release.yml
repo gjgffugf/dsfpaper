@@ -34,33 +34,6 @@ jobs:
           set -o pipefail
           mvn -B -ntp clean package 2>&1 | tee plugin-build.log
 
-      - name: Probe Fabric Maven (versions)
-        run: |
-          python3 - <<'PY' | tee probe.log
-          import re, urllib.request
-          base = 'https://maven.fabricmc.net/'
-          urls = [
-              'net/fabricmc/fabric-loom/maven-metadata.xml',
-              'net/fabricmc/fabric-loom/1.20.2/fabric-loom-1.20.2.pom',
-              'net/fabricmc/fabric-loom/1.20-SNAPSHOT/maven-metadata.xml',
-              'net/fabricmc/fabric-loom/net.fabricmc.fabric-loom.gradle.plugin/maven-metadata.xml',
-              'net/fabricmc/fabric-loom-remap/net.fabricmc.fabric-loom-remap.gradle.plugin/maven-metadata.xml',
-              'net/fabricmc/fabric-loom-remap/maven-metadata.xml',
-          ]
-          for u in urls:
-              print('===', u, '===')
-              try:
-                  data = urllib.request.urlopen(base + u, timeout=20).read().decode()
-                  if 'maven-metadata.xml' in u:
-                      vs = re.findall(r'<version>([^<]+)</version>', data)
-                      print('latest/release:', re.findall(r'<(?:latest|release)>([^<]+)', data))
-                      print('count:', len(vs), 'tail:', vs[-30:])
-                  else:
-                      print(data[:1200])
-              except Exception as e:
-                  print('unavailable:', e)
-          PY
-
       - name: Set up JDK 25 (Fabric Loom 1.20 runtime)
         uses: actions/setup-java@v4
         with:
@@ -94,13 +67,10 @@ jobs:
           python3 - <<'PY'
           import json, os, urllib.request
           parts = []
-          for name in ('plugin-build.log', 'mod-build.log', 'probe.log'):
+          for name in ('plugin-build.log', 'mod-build.log'):
               if not os.path.exists(name):
                   continue
               text = open(name, encoding='utf-8', errors='ignore').read()
-              if name == 'probe.log':
-                  parts.append('=== ' + name + ' ===\n' + text[:25000])
-                  continue
               if name == 'mod-build.log':
                   parts.append('=== ' + name + ' (tail) ===\n' + text[-20000:])
               keep = [l for l in text.splitlines()
