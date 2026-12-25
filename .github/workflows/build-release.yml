@@ -48,8 +48,8 @@ jobs:
         run: |
           set -o pipefail
           gradle --no-daemon build 2>&1 | tee ../mod-build.log
-          echo "--- mixin refmap 校验 ---" | tee -a ../mod-build.log
-          unzip -l build/libs/*.jar | grep -i refmap | tee -a ../mod-build.log
+          echo "--- mixin 配置与类校验（Loom 新版直接重映射注解，无需 refmap）---" | tee -a ../mod-build.log
+          unzip -l build/libs/*.jar | grep -E "dsfpaperclient.mixins.json|cn/dsfpaper/client/mixin/" | tee -a ../mod-build.log
 
       - name: Collect exactly two jars
         run: |
