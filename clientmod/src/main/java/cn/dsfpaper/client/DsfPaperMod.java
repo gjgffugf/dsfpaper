@@ -170,7 +170,12 @@ public final class DsfPaperMod implements ModInitializer {
 
     /** 命中：玩家锁位置/交互/指令（仅视角与聊天可用），生物直接冻结 AI；两种符咒命中定时叠加 */
     private static void apply(LivingEntity target, ServerPlayer caster, long ms) {
+        apply(target, caster, ms, true);
+    }
+
+    private static void apply(LivingEntity target, ServerPlayer caster, long ms, boolean sound) {
         UUID id = target.getUUID();
+        if (sound) DsfPaperVisuals.playHit((ServerLevel) target.level(), target.position());
         PlayerStun st = PLAYER_STUNS.get(id);
         if (st != null) {
             st.until += ms;
@@ -319,7 +324,7 @@ public final class DsfPaperMod implements ModInitializer {
         int n = 0;
         for (Mob m : list) {
             if (n >= limit) break;
-            apply(m, p, STUN_MS);
+            apply(m, p, STUN_MS, false);
             n++;
         }
         p.displayClientMessage(Component.literal(

@@ -132,7 +132,6 @@ public final class DsfPaperVisuals {
                     2, 0.03);
         }
         goldCore(l, center, dir, 1.1, 0, 8);
-        playHit(l, center);
     }
 
     // ---------- 发射 ----------
@@ -163,9 +162,15 @@ public final class DsfPaperVisuals {
         b.level = level;
         b.start = caster.getEyePosition();
         b.cur = b.start;
-        b.dir = caster.getViewVector(1.0f).normalize();
         b.target = target;
         b.lastKnown = target != null ? target.getEyePosition() : fallback;
+        if (target == null) {
+            Vec3 d = fallback.subtract(b.start);
+            b.total = Math.max(0.5, d.length());
+            b.dir = d.normalize();
+        } else {
+            b.dir = caster.getViewVector(1.0f).normalize();
+        }
         b.onHit = onHit;
         b.perTick = PER_TICK;
         BEAMS.add(b);

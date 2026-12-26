@@ -134,7 +134,6 @@ public final class Visuals {
             w.spawnParticle(Particle.DUST, p, 2, 0.03, 0.03, 0.03, 0, GOLD_BRIGHT);
         }
         goldCore(center, dir, 1.1, 0, 8);
-        playHit(center);
     }
 
     // ---------- 发射 ----------
@@ -169,6 +168,7 @@ public final class Visuals {
         b.dir = caster.getEyeLocation().getDirection().normalize();
         b.target = target;
         b.lastKnown = target != null ? target.getEyeLocation() : plugin.rayEnd(caster, plugin.range());
+        if (target == null) b.total = plugin.range(); // 无目标时沿准星飞满有效距离后消散
         b.onHit = onHit;
         b.perTick = plugin.stripSpeed() / 20.0;
         beams.add(b);
@@ -233,9 +233,18 @@ public final class Visuals {
     /** 目标头顶放大的向下箭头 + 金色光柱（远处也看得清） */
     void setArrowTarget(Player viewer, LivingEntity target) {
         UUID id = viewer.getUniqueId();
-        Arrow old = arrows.remove(id);
+        Arrow old = arrows.get(id);
+        if (target == null) {
+            if (old != null) { if (old.display != null) old.display.remove(); arrows.remove(id); }
+            return;
+        }
+        if (old != null && old.target.getUniqueId().equals(target.getUniqueId())
+                && old.display != null && !old.display.isDead()) {
+            old.viewer = id;
+            old.target = target;
+            return; // 目标未变，只刷新引用
+        }
         if (old != null && old.display != null) old.display.remove();
-        if (target == null) return;
         Arrow a = new Arrow();
         a.viewer = id;
         a.target = target;
@@ -332,19 +341,7 @@ public final class Visuals {
                 continue;
             }
             Location c = a.target.getLocation().clone().add(0, 2.4, 0);
-            if (a.display == null || a.display.isDead()) {
-                org.bukkit.entity.Entity en = c.getWorld().spawnEntity(
-                        c, org.bukkit.entity.EntityType.ITEM_DISPLAY);
-                a.display = (org.bukkit.entity.ItemDisplay) en;
-                a.display.setPersistent(false);
-                a.display.setItemStack(plugin.items().arrowItem());
-                try {
-                    a.display.setTransformation(new org.bukkit.util.Transformation(
-                            new org.joml.Vector3f(), new org.joml.Quaternionf(),
-                            new org.joml.Vector3f(3, 3, 3), new org.joml.Quaternionf()));
-                } catch (Throwable ignored) { }
-                makeViewerOnly(a.display, viewer);
-            }
+            if (a.display == null || a.display.isDead()) { it.remove(); continue; }
             double bob = Math.sin(System.currentTimeMillis() / 200.0) * 0.18;
             a.display.teleport(c.clone().add(0, bob, 0));
             // 金色光柱：远距离也能看到指示器

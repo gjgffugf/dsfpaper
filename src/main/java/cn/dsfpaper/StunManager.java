@@ -85,12 +85,17 @@ public final class StunManager implements Listener {
 
     /** 命中：玩家锁位置/交互/指令（仅视角与聊天可用），生物直接冻结 AI；重复命中时长叠加 */
     public void apply(LivingEntity target, Player caster, double seconds) {
+        apply(target, caster, seconds, true);
+    }
+
+    public void apply(LivingEntity target, Player caster, double seconds, boolean sound) {
         UUID id = target.getUniqueId();
         State s = states.get(id);
         if (s != null) {
             // 命中两种符咒后定时叠加
             s.until += (long) (seconds * 1000.0);
             s.totalSeconds += seconds;
+            if (sound) plugin.visuals().playHit(target.getLocation());
             plugin.visuals().startSphere(target, (int) ((s.until - System.currentTimeMillis()) / 50));
             if (target instanceof Player player) {
                 player.sendMessage("§6定身时长叠加 +" + String.format("%.0f", seconds) + "s");
@@ -104,6 +109,7 @@ public final class StunManager implements Listener {
         s.until = System.currentTimeMillis() + (long) (seconds * 1000.0);
         s.totalSeconds = seconds;
         states.put(id, s);
+        if (sound) plugin.visuals().playHit(target.getLocation());
         plugin.visuals().startSphere(target, (int) (seconds * 20));
         if (target instanceof Player player) {
             s.bar = Bukkit.createBossBar("§6定", BarColor.YELLOW, BarStyle.SOLID);
@@ -334,7 +340,7 @@ public final class StunManager implements Listener {
         int n = 0;
         for (LivingEntity le : candidates) {
             if (n >= limit) break;
-            apply(le, p, plugin.stunSeconds());
+            apply(le, p, plugin.stunSeconds(), false);
             n++;
         }
         p.sendMessage("§6大范围定身：半径 " + (int) r + " 格内定住 " + n + " 个生物（消耗一整组）");
