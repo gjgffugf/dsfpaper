@@ -173,6 +173,9 @@ Paper **1.21.11** / Java 21 插件。两类符咒本质物品 id 都是 `minecra
   箭头 ItemDisplay 仍用 `setVisibleByDefault(false)` + `showEntity` 保证只对开启指标者可见。
 - 连锁定身只扩一次 2 格范围，不递归；大招已按半径 35 格定量选取，不再叠加连锁以免超出数量。
   插件卸载时的 `releaseAll` 只解除状态，不触发爆炸伤害。
+- Mixin Invoker 必须挂在方法真正所属的类的 mixin 上：`setBillboardConstraints` 属于
+  `Display`，挂到 `Display.TextDisplay` 会在启动期抛 `InvalidAccessorException` 并让整个游戏崩溃。
+  构建流程已加 `clientmod/tools/check_mixin_invokers.py`，用 Loom 的 tiny 映射校验归属。
 - 单机「禁指令」用 mixin 拦截 `handleChatCommand` / `handleSignedChatCommand`，普通聊天包不拦截；
   金色边框粒子与箭头实体在局域网开放时可能被附近玩家看到（单人世界只有自己）。
 - C2S 接收器与 `PayloadTypeRegistry` 必须在 mod 初始化期注册：服务端在 play 握手时把已注册通道

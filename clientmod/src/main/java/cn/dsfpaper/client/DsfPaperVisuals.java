@@ -267,7 +267,7 @@ public final class DsfPaperVisuals {
         ServerLevel l = (ServerLevel) target.level();
         Vec3 c = target.position().add(0, target.getBbHeight() + 0.65, 0);
         Display.TextDisplay d = new Display.TextDisplay(EntityType.TEXT_DISPLAY, l);
-        ((TextDisplayAccess) d).dsfpaper$setBillboard(Display.BillboardConstraints.CENTER);
+        ((DisplayAccess) d).dsfpaper$setBillboard(Display.BillboardConstraints.CENTER);
         ((TextDisplayAccess) d).dsfpaper$setText(timerText(until));
         d.setNoGravity(true);
         d.setPos(c.x, c.y, c.z);

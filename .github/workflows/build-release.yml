@@ -50,6 +50,8 @@ jobs:
           gradle --no-daemon build 2>&1 | tee ../mod-build.log
           echo "--- mixin 配置与类校验（Loom 新版直接重映射注解，无需 refmap）---" | tee -a ../mod-build.log
           unzip -l build/libs/*.jar | grep -E "dsfpaperclient.mixins.json|cn/dsfpaper/client/mixin/" | tee -a ../mod-build.log
+          echo "--- Invoker 归属校验（防止父类方法挂到子类 mixin 导致启动崩溃）---" | tee -a ../mod-build.log
+          python3 tools/check_mixin_invokers.py 2>&1 | tee -a ../mod-build.log
 
       - name: Collect exactly two jars
         run: |
