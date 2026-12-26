@@ -50,15 +50,34 @@ public final class DsfPaperMod implements ModInitializer {
     private static final long TRACK_STUN_MS = 10000L;
     private static final long STUN_CD_MS = 10000L;
     private static final long TRACK_CD_MS = 15000L;
+    private static final long EXORCISM_CD_MS = 15000L;
+    private static final long EXORCISM_HOLD_MS = 8000L;
     private static final double RANGE = 150.0;
     private static final double BURST_RADIUS = 35.0;
+    private static final double CHAIN_RADIUS = 2.0;
 
     private static final Map<UUID, Mob> FROZEN_MOBS = new HashMap<>();
     private static final Map<UUID, PlayerStun> PLAYER_STUNS = new HashMap<>();
     private static final Map<UUID, Long> FROZEN_UNTIL = new HashMap<>();
     private static final Map<UUID, Long> STUN_CD = new HashMap<>();
     private static final Map<UUID, Long> TRACK_CD = new HashMap<>();
+    private static final Map<UUID, Long> EXORCISM_CD = new HashMap<>();
     private static final Set<UUID> TRACKING = new HashSet<>();
+    /** 化魔指连锁后临时定住的生物（独立于符咒定身，不会触发结束爆炸） */
+    private static final Map<UUID, LivingEntity> EXORCISM_HELD = new HashMap<>();
+    private static final Map<UUID, Vec3> EXORCISM_LOCK = new HashMap<>();
+    private static final Map<UUID, Long> EXORCISM_UNTIL = new HashMap<>();
+    private static final List<Delayed> DELAYED = new ArrayList<>();
+
+    private static final class Delayed {
+        int left;
+        final Runnable run;
+        Delayed(int left, Runnable run) { this.left = left; this.run = run; }
+    }
+
+    private static void schedule(int ticks, Runnable run) {
+        DELAYED.add(new Delayed(Math.max(1, ticks), run));
+    }
 
     private static final class PlayerStun {
         ServerPlayer player;
@@ -88,6 +107,11 @@ public final class DsfPaperMod implements ModInitializer {
             PLAYER_STUNS.clear();
             STUN_CD.clear();
             TRACK_CD.clear();
+            EXORCISM_CD.clear();
+            EXORCISM_HELD.clear();
+            EXORCISM_LOCK.clear();
+            EXORCISM_UNTIL.clear();
+            DELAYED.clear();
             TRACKING.clear();
         });
 
@@ -115,7 +139,8 @@ public final class DsfPaperMod implements ModInitializer {
     private static boolean holdingTalisman(Player p, InteractionHand hand) {
         if (hand != InteractionHand.MAIN_HAND) return false;
         ItemStack s = p.getMainHandItem();
-        return s.getItem() == DsfPaperItems.STUN || s.getItem() == DsfPaperItems.TRACK;
+        return s.getItem() == DsfPaperItems.STUN || s.getItem() == DsfPaperItems.TRACK
+                || s.getItem() == DsfPaperItems.EXORCISM;
     }
 
     public static boolean isPlayerStunned(Player p) {
@@ -127,8 +152,10 @@ public final class DsfPaperMod implements ModInitializer {
         ItemStack stack = p.getMainHandItem();
         boolean stun = stack.getItem() == DsfPaperItems.STUN;
         boolean track = stack.getItem() == DsfPaperItems.TRACK;
-        if (!stun && !track) return;
+        boolean exorcism = stack.getItem() == DsfPaperItems.EXORCISM;
+        if (!stun && !track && !exorcism) return;
         if (isPlayerStunned(p)) return; // 60+ 短按同样可单发，长按才走大招
+        if (exorcism) { fireExorcism(p); return; }
 
         long now = System.currentTimeMillis();
         Map<UUID, Long> cdMap = stun ? STUN_CD : TRACK_CD;
@@ -167,6 +194,99 @@ public final class DsfPaperMod implements ModInitializer {
         }
     }
 
+    /** 化魔指左键：发射符咒光束，独立冷却，不干扰两套符咒 */
+    private static void fireExorcism(ServerPlayer p) {
+        long now = System.currentTimeMillis();
+        Long cd = EXORCISM_CD.get(p.getUUID());
+        if (cd != null && now < cd) {
+            p.displayClientMessage(Component.literal(
+                    "§7化魔指冷却 " + String.format("%.1fs", (cd - now) / 1000.0)), true);
+            return;
+        }
+        ItemStack stack = p.getMainHandItem();
+        stack.shrink(1); // 命中与否都消耗 1 个
+        EXORCISM_CD.put(p.getUUID(), now + EXORCISM_CD_MS);
+        p.getCooldowns().addCooldown(new ItemStack(Items.NETHER_STAR), 15 * 20);
+
+        LivingEntity target = findAimedLiving(p, RANGE, true);
+        Vec3 end = target != null ? target.getEyePosition() : rayEnd(p, 30.0);
+        final LivingEntity t = target;
+        DsfPaperVisuals.launchExorcismBeam(p, end, () -> {
+            if (t != null && !t.isRemoved()) exorcismChain(p, t);
+        });
+    }
+
+    /** 递归连锁：2 格内其它生物继续 2 格连锁，以此类推；用 visited 防死循环 */
+    private static void exorcismChain(ServerPlayer caster, LivingEntity first) {
+        List<LivingEntity> order = new ArrayList<>();
+        Map<UUID, UUID> parentOf = new HashMap<>();
+        Set<UUID> seen = new HashSet<>();
+        java.util.Deque<LivingEntity> queue = new java.util.ArrayDeque<>();
+        order.add(first);
+        seen.add(first.getUUID());
+        queue.add(first);
+        while (!queue.isEmpty() && order.size() < 128) {
+            LivingEntity cur = queue.poll();
+            Vec3 c = cur.position();
+            AABB box = new AABB(c.x - CHAIN_RADIUS, c.y - CHAIN_RADIUS, c.z - CHAIN_RADIUS,
+                    c.x + CHAIN_RADIUS, c.y + CHAIN_RADIUS, c.z + CHAIN_RADIUS);
+            for (LivingEntity le : cur.level().getEntitiesOfClass(LivingEntity.class, box)) {
+                if (le == caster || le == cur || seen.contains(le.getUUID())) continue;
+                if (le.isRemoved() || !le.isAlive()) continue;
+                if (le.position().distanceTo(c) > CHAIN_RADIUS) continue;
+                seen.add(le.getUUID());
+                parentOf.put(le.getUUID(), cur.getUUID());
+                order.add(le);
+                queue.add(le);
+            }
+        }
+        notifyChain(caster, order.size());
+        DsfPaperVisuals.chainFx(order, parentOf, () -> finishExorcism(caster, order));
+    }
+
+    private static void notifyChain(ServerPlayer caster, int n) {
+        caster.displayClientMessage(Component.literal(
+                "§6化魔指：连锁 " + n + " 个生物，符咒光链展开中…"), false);
+    }
+
+    /** 连锁结束：全部定住，随后每个生物各挨一次天降光柱 */
+    private static void finishExorcism(ServerPlayer caster, List<LivingEntity> order) {
+        long until = System.currentTimeMillis() + EXORCISM_HOLD_MS;
+        int i = 0;
+        for (LivingEntity le : order) {
+            if (le == caster || le.isRemoved() || !le.isAlive()) continue;
+            UUID id = le.getUUID();
+            EXORCISM_HELD.put(id, le);
+            EXORCISM_LOCK.put(id, le.position());
+            EXORCISM_UNTIL.put(id, until);
+            if (le instanceof Mob m) m.setNoAi(true);
+            le.setDeltaMovement(Vec3.ZERO);
+            DsfPaperVisuals.startSphere(le, (int) (EXORCISM_HOLD_MS / 50));
+            DsfPaperVisuals.startTimer(le, until);
+            final LivingEntity victim = le;
+            schedule(i * 3, () -> {
+                if (victim.isRemoved() || !victim.isAlive()) return;
+                DsfPaperVisuals.skyBeam(victim, () -> slay(victim));
+            });
+            i++;
+        }
+    }
+
+    /** 光柱命中：直接斩杀，脚下旋转法阵 + 冲击波 */
+    private static void slay(LivingEntity victim) {
+        UUID id = victim.getUUID();
+        EXORCISM_HELD.remove(id);
+        EXORCISM_LOCK.remove(id);
+        EXORCISM_UNTIL.remove(id);
+        DsfPaperVisuals.stopSphere(victim);
+        DsfPaperVisuals.stopTimer(victim);
+        if (victim instanceof Mob m) m.setNoAi(false);
+        if (victim.isRemoved() || !victim.isAlive()) return;
+        ServerLevel level = (ServerLevel) victim.level();
+        victim.hurtServer(level, level.damageSources().generic(), Float.MAX_VALUE);
+        DsfPaperVisuals.deathCircle(victim);
+    }
+
     /** 符咒命中：本体 + 2 格内其它生物一并被定（不递归连锁） */
     private static void applyHit(LivingEntity target, ServerPlayer caster, long ms) {
         chainStun(target, caster, ms);
@@ -177,7 +297,7 @@ public final class DsfPaperMod implements ModInitializer {
         Vec3 c = center.position();
         AABB box = new AABB(c.x - 2, c.y - 2, c.z - 2, c.x + 2, c.y + 2, c.z + 2);
         for (LivingEntity le : center.level().getEntitiesOfClass(LivingEntity.class, box)) {
-            if (le == center) continue;
+            if (le == center || le == caster) continue; // 使用者不会被自己符咒定住
             if (le.position().distanceTo(c) > 2.0) continue;
             apply(le, caster, ms, false);
         }
@@ -189,6 +309,8 @@ public final class DsfPaperMod implements ModInitializer {
     }
 
     private static void apply(LivingEntity target, ServerPlayer caster, long ms, boolean sound) {
+        // 施法者永远不会被自己的符咒定住，但其它玩家照常被定
+        if (caster != null && target.getUUID().equals(caster.getUUID())) return;
         UUID id = target.getUUID();
         if (sound) DsfPaperVisuals.playHit((ServerLevel) target.level(), target.position());
         PlayerStun st = PLAYER_STUNS.get(id);
@@ -275,27 +397,73 @@ public final class DsfPaperMod implements ModInitializer {
                 st.player.teleportTo(st.lock.x, st.lock.y, st.lock.z); // 只锁位置，保留视角
             }
         }
+        tickExorcismHeld(now);
+        tickDelayed();
         tickIndicators(now); // 先更新箭头目标，本 tick 立即生效
         DsfPaperVisuals.tick(now);
     }
 
-    /** 定身结束：半径 1 格爆开伤害，玩家 2 / 中立或普通动物 4 / 怪物 8 */
+    /** 化魔指连锁后的临时定身：压制 AI 并把外力位移拉回锁点，斩杀后由 slay 移除 */
+    private static void tickExorcismHeld(long now) {
+        Iterator<Map.Entry<UUID, LivingEntity>> it = EXORCISM_HELD.entrySet().iterator();
+        while (it.hasNext()) {
+            Map.Entry<UUID, LivingEntity> e = it.next();
+            UUID id = e.getKey();
+            LivingEntity le = e.getValue();
+            if (le.isRemoved() || !le.isAlive() || now >= EXORCISM_UNTIL.getOrDefault(id, 0L)) {
+                if (le instanceof Mob m && !le.isRemoved()) m.setNoAi(false);
+                DsfPaperVisuals.stopSphere(le);
+                DsfPaperVisuals.stopTimer(le);
+                it.remove();
+                EXORCISM_LOCK.remove(id);
+                EXORCISM_UNTIL.remove(id);
+                continue;
+            }
+            if (le instanceof Mob m) m.setNoAi(true);
+            le.setDeltaMovement(Vec3.ZERO);
+            Vec3 lock = EXORCISM_LOCK.get(id);
+            if (lock != null && le.position().distanceToSqr(lock) > 0.01) {
+                le.teleportTo(lock.x, lock.y, lock.z);
+            }
+        }
+    }
+
+    private static void tickDelayed() {
+        Iterator<Delayed> it = DELAYED.iterator();
+        while (it.hasNext()) {
+            Delayed d = it.next();
+            if (--d.left > 0) continue;
+            it.remove();
+            try { d.run.run(); } catch (Throwable t) { LOG.warn("化魔指延迟任务异常: {}", t.toString()); }
+        }
+    }
+
+    /** 定身结束：半径 1 格爆开伤害，玩家 2 / 中立或普通动物 4 / 怪物 16 */
     private static void explode(LivingEntity center) {
         ServerLevel level = (ServerLevel) center.level();
         Vec3 c = center.position();
-        DsfPaperVisuals.playExplode(level, c);
-        damageByKind(center, level);
+        List<LivingEntity> affected = new ArrayList<>();
         AABB box = new AABB(c.x - 1, c.y - 1, c.z - 1, c.x + 1, c.y + 1, c.z + 1);
         for (LivingEntity le : level.getEntitiesOfClass(LivingEntity.class, box)) {
             if (le == center || le.position().distanceTo(c) > 1.0) continue;
-            damageByKind(le, level);
+            affected.add(le);
+        }
+        damageByKind(center, level);
+        for (LivingEntity le : affected) damageByKind(le, level);
+        // 死亡则符咒散开，没死才用现在的爆点特效
+        if (!center.isAlive() || center.isRemoved()) DsfPaperVisuals.scatterTalismans(level, c);
+        else DsfPaperVisuals.playExplode(level, c);
+        for (LivingEntity le : affected) {
+            if (!le.isAlive() || le.isRemoved()) {
+                DsfPaperVisuals.scatterTalismans(level, le.position());
+            }
         }
     }
 
     private static void damageByKind(LivingEntity le, ServerLevel level) {
         float dmg;
         if (le instanceof ServerPlayer) dmg = 2.0f;
-        else if (le instanceof net.minecraft.world.entity.monster.Enemy) dmg = 8.0f;
+        else if (le instanceof net.minecraft.world.entity.monster.Enemy) dmg = 16.0f;
         else dmg = 4.0f;
         le.hurtServer(level, level.damageSources().generic(), dmg);
     }
@@ -313,11 +481,14 @@ public final class DsfPaperMod implements ModInitializer {
             ItemStack hand = p.getMainHandItem();
             boolean stunHand = hand.getItem() == DsfPaperItems.STUN;
             boolean trackHand = hand.getItem() == DsfPaperItems.TRACK;
+            boolean exoHand = hand.getItem() == DsfPaperItems.EXORCISM;
             Long cd = stunHand ? STUN_CD.get(p.getUUID())
-                    : trackHand ? TRACK_CD.get(p.getUUID()) : null;
-            if ((stunHand || trackHand) && cd != null && now < cd) {
+                    : trackHand ? TRACK_CD.get(p.getUUID())
+                    : exoHand ? EXORCISM_CD.get(p.getUUID()) : null;
+            if ((stunHand || trackHand || exoHand) && cd != null && now < cd) {
+                String label = stunHand ? "符咒" : trackHand ? "追踪符咒" : "化魔指";
                 p.displayClientMessage(Component.literal(
-                        "§7" + (stunHand ? "符咒" : "追踪符咒") + "冷却 "
+                        "§7" + label + "冷却 "
                                 + String.format("%.1fs", (cd - now) / 1000.0)), true);
             } else if (tracking) {
                 p.displayClientMessage(Component.literal(target == null

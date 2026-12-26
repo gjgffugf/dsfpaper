@@ -84,11 +84,60 @@ public final class DsfPaperVisuals {
         long until;
     }
 
+    /** 化魔指：由符咒组成的光束 */
+    private static final class ExBeam {
+        ServerLevel level;
+        Vec3 start, cur, dir;
+        double total, traveled, perTick, spin;
+        int ticks;
+        final List<Display.ItemDisplay> strips = new ArrayList<>();
+        Runnable onHit;
+    }
+
+    /** 递归连锁的符咒光链，按 BFS 顺序逐段点亮 */
+    private static final class ChainFx {
+        List<LivingEntity> order;
+        Map<UUID, UUID> parentOf;
+        int index, wait, tail;
+        final List<Display.ItemDisplay> marks = new ArrayList<>();
+        Runnable onDone;
+    }
+
+    /** 天降光柱：粗细 1 格的圆形光束 */
+    private static final class SkyBeam {
+        ServerLevel level;
+        Vec3 base;
+        int age;
+        Runnable onHit;
+    }
+
+    /** 死亡法阵 + 向外扩散的冲击波 */
+    private static final class DeathFx {
+        ServerLevel level;
+        Vec3 base;
+        int age;
+        final List<Display.ItemDisplay> runes = new ArrayList<>();
+    }
+
+    /** 死亡时符咒向四周散开 */
+    private static final class Scatter {
+        ServerLevel level;
+        Vec3 base;
+        int age;
+        final List<Display.ItemDisplay> strips = new ArrayList<>();
+        final List<Vec3> vel = new ArrayList<>();
+    }
+
     private static final List<Beam> BEAMS = new ArrayList<>();
     private static final List<Sphere> SPHERES = new ArrayList<>();
     private static final Map<UUID, StunVisual> STUN_VISUALS = new HashMap<>();
     private static final Map<UUID, Arrow> ARROW_TARGETS = new HashMap<>();
     private static final Map<UUID, Timer> TIMERS = new HashMap<>();
+    private static final List<ExBeam> EX_BEAMS = new ArrayList<>();
+    private static final List<ChainFx> CHAIN_FX = new ArrayList<>();
+    private static final List<SkyBeam> SKY_BEAMS = new ArrayList<>();
+    private static final List<DeathFx> DEATH_FX = new ArrayList<>();
+    private static final List<Scatter> SCATTERS = new ArrayList<>();
     private static net.minecraft.server.MinecraftServer SERVER;
 
     private DsfPaperVisuals() { }
@@ -115,6 +164,19 @@ public final class DsfPaperVisuals {
     public static void playExplode(ServerLevel level, Vec3 v) {
         particle(level, DUST_BRIGHT, v.add(0, 1, 0), 10, 0.6);
         level.playSound(null, v.x, v.y, v.z, SoundEvents.GENERIC_EXPLODE, SoundSource.PLAYERS, 0.9f, 1.4f);
+    }
+
+    /** 生物在定身结束爆炸中死亡：符咒向四周散开（替代普通爆点） */
+    public static void scatterTalismans(ServerLevel level, Vec3 center) {
+        Scatter s = new Scatter();
+        s.level = level;
+        s.base = center.add(0, 0.8, 0);
+        for (int i = 0; i < 8; i++) {
+            double a = i * Math.PI * 2 / 8;
+            s.strips.add(spawnItem(level, s.base));
+            s.vel.add(new Vec3(Math.cos(a) * 0.22, 0.10 + (i % 3) * 0.03, Math.sin(a) * 0.22));
+        }
+        SCATTERS.add(s);
     }
 
     // ---------- 粒子 / 实体工具 ----------
@@ -219,6 +281,55 @@ public final class DsfPaperVisuals {
         b.halo.clear();
     }
 
+    // ---------- 化魔指：符咒光束 / 连锁光链 / 天降光柱 / 死亡法阵 ----------
+
+    /** 由符咒组成的光束：8 张长黄符沿飞行方向排成丝绸状光带，边自转边推进 */
+    public static void launchExorcismBeam(ServerPlayer caster, Vec3 end, Runnable onHit) {
+        ServerLevel level = (ServerLevel) caster.level();
+        Vec3 start = caster.getEyePosition();
+        Vec3 delta = end.subtract(start);
+        double total = delta.length();
+        if (total < 0.5) { if (onHit != null) onHit.run(); burstFx(level, end, new Vec3(0, 1, 0)); return; }
+        ExBeam b = new ExBeam();
+        b.level = level;
+        b.start = start;
+        b.cur = start;
+        b.dir = delta.normalize();
+        b.total = total;
+        b.perTick = PER_TICK;
+        b.onHit = onHit;
+        for (int i = 0; i < 8; i++) b.strips.add(spawnItem(level, start));
+        EX_BEAMS.add(b);
+        playCast(caster);
+    }
+
+    /** 递归连锁光链：按 BFS 顺序逐段点亮，结束后回调（此时才定身并降下光柱） */
+    public static void chainFx(List<LivingEntity> order, Map<UUID, UUID> parentOf, Runnable onDone) {
+        ChainFx c = new ChainFx();
+        c.order = order;
+        c.parentOf = parentOf;
+        c.onDone = onDone;
+        CHAIN_FX.add(c);
+    }
+
+    /** 从天上打下来的圆形光柱：粗细 1 格（半径 0.5），每个生物各挨一次 */
+    public static void skyBeam(LivingEntity target, Runnable onHit) {
+        SkyBeam s = new SkyBeam();
+        s.level = (ServerLevel) target.level();
+        s.base = target.position();
+        s.onHit = onHit;
+        SKY_BEAMS.add(s);
+    }
+
+    /** 被斩杀的生物脚下旋转法阵 + 冲击波向外散开 */
+    public static void deathCircle(LivingEntity target) {
+        DeathFx d = new DeathFx();
+        d.level = (ServerLevel) target.level();
+        d.base = target.position();
+        for (int i = 0; i < 8; i++) d.runes.add(spawnItem(d.level, d.base));
+        DEATH_FX.add(d);
+    }
+
     // ---------- 3D 球面旋转环绕 ----------
 
     public static void startSphere(LivingEntity target, int ticks) {
@@ -293,6 +404,148 @@ public final class DsfPaperVisuals {
         return Component.literal("定 " + String.format("%.1fs",
                 Math.max(0, until - System.currentTimeMillis()) / 1000.0))
                 .withStyle(ChatFormatting.GOLD);
+    }
+
+    private static void tickExBeams() {
+        Iterator<ExBeam> it = EX_BEAMS.iterator();
+        while (it.hasNext()) {
+            ExBeam b = it.next();
+            b.ticks++;
+            b.spin += 0.35;
+            b.traveled += b.perTick;
+            if (b.traveled >= b.total || b.ticks > 400) {
+                Vec3 end = b.start.add(b.dir.scale(b.total));
+                burstFx(b.level, end, b.dir);
+                for (Display.ItemDisplay d : b.strips) d.discard();
+                if (b.onHit != null) b.onHit.run();
+                it.remove();
+                continue;
+            }
+            b.cur = b.start.add(b.dir.scale(b.traveled));
+            Vec3 right = b.dir.cross(new Vec3(0, 1, 0));
+            if (right.lengthSqr() < 0.001) right = new Vec3(1, 0, 0);
+            right = right.normalize();
+            Vec3 up = right.cross(b.dir).normalize();
+            for (int i = 0; i < b.strips.size(); i++) {
+                double a = b.spin + i * 0.7;
+                Vec3 p = b.cur.add(b.dir.scale(-i * 0.35))
+                        .add(right.scale(Math.cos(a) * 0.18))
+                        .add(up.scale(Math.sin(a) * 0.18));
+                Display.ItemDisplay d = b.strips.get(i);
+                d.teleportTo(p.x, p.y, p.z);
+                spin(d, (float) a, 1.0f);
+            }
+            goldRing(b.level, b.cur, b.dir, 0.45, b.spin);
+        }
+    }
+
+    private static void tickChainFx() {
+        Iterator<ChainFx> it = CHAIN_FX.iterator();
+        while (it.hasNext()) {
+            ChainFx c = it.next();
+            if (c.index < c.order.size() && ++c.wait % 2 == 0) {
+                LivingEntity child = c.order.get(c.index);
+                UUID pid = c.parentOf.get(child.getUUID());
+                if (pid != null && !child.isRemoved()) {
+                    LivingEntity parent = null;
+                    for (LivingEntity le : c.order) if (le.getUUID().equals(pid)) { parent = le; break; }
+                    if (parent != null && !parent.isRemoved()) {
+                        ServerLevel l = (ServerLevel) child.level();
+                        Vec3 a = parent.position().add(0, 0.9, 0);
+                        Vec3 b = child.position().add(0, 0.9, 0);
+                        for (int i = 0; i <= 6; i++) {
+                            particle(l, DUST_BRIGHT, a.add(b.subtract(a).scale(i / 6.0)), 1, 0);
+                        }
+                        Vec3 mid = a.add(b.subtract(a).scale(0.5));
+                        Display.ItemDisplay mark = spawnItem(l, mid);
+                        mark.teleportTo(mid.x, mid.y, mid.z);
+                        spin(mark, (float) (c.index * 0.8), 0.8f);
+                        c.marks.add(mark);
+                        l.playSound(null, mid.x, mid.y, mid.z,
+                                SoundEvents.PLAYER_LEVELUP, SoundSource.PLAYERS, 0.25f, 2.0f);
+                    }
+                }
+                c.index++;
+            }
+            if (c.index >= c.order.size() && ++c.tail >= 8) {
+                for (Display.ItemDisplay d : c.marks) d.discard();
+                if (c.onDone != null) c.onDone.run();
+                it.remove();
+            }
+        }
+    }
+
+    /** 光柱粗细为 1 格圆形：半径 0.5 的圆周逐层向下延伸 */
+    private static void tickSkyBeams() {
+        Iterator<SkyBeam> it = SKY_BEAMS.iterator();
+        while (it.hasNext()) {
+            SkyBeam s = it.next();
+            s.age++;
+            double top = s.base.y + 24;
+            double bottom = top - (top - s.base.y) * Math.min(1.0, s.age / 10.0);
+            for (double y = bottom; y <= top; y += 2.0) {
+                for (int i = 0; i < 10; i++) {
+                    double a = i * Math.PI * 2 / 10;
+                    particle(s.level, DUST_BRIGHT,
+                            new Vec3(s.base.x + Math.cos(a) * 0.5, y, s.base.z + Math.sin(a) * 0.5), 1, 0);
+                }
+            }
+            particle(s.level, ParticleTypes.END_ROD,
+                    new Vec3(s.base.x, bottom + 0.3, s.base.z), 2, 0.1);
+            if (s.age >= 10) {
+                playHit(s.level, s.base);
+                if (s.onHit != null) s.onHit.run();
+                it.remove();
+            }
+        }
+    }
+
+    private static void tickDeathFx() {
+        Iterator<DeathFx> it = DEATH_FX.iterator();
+        while (it.hasNext()) {
+            DeathFx d = it.next();
+            d.age++;
+            if (d.age <= 12) {
+                // 脚下旋转法阵
+                for (int i = 0; i < d.runes.size(); i++) {
+                    double a = i * Math.PI * 2 / d.runes.size() + d.age * 0.18;
+                    Vec3 p = d.base.add(Math.cos(a) * 1.0, 0.06, Math.sin(a) * 1.0);
+                    d.runes.get(i).teleportTo(p.x, p.y, p.z);
+                    spin(d.runes.get(i), (float) (a + d.age * 0.2), 1.0f);
+                }
+                goldRing(d.level, d.base.add(0, 0.08, 0), new Vec3(0, 1, 0), 1.0, d.age * 0.18);
+            } else {
+                if (!d.runes.isEmpty()) {
+                    for (Display.ItemDisplay r : d.runes) r.discard();
+                    d.runes.clear();
+                }
+                // 冲击波向外散开
+                double r = 0.5 + (d.age - 12) * 0.28;
+                for (int i = 0; i < 20; i++) {
+                    double a = i * Math.PI * 2 / 20;
+                    particle(d.level, DUST_BRIGHT,
+                            d.base.add(Math.cos(a) * r, 0.12, Math.sin(a) * r), 1, 0);
+                }
+            }
+            if (d.age >= 24) it.remove();
+        }
+    }
+
+    private static void tickScatters() {
+        Iterator<Scatter> it = SCATTERS.iterator();
+        while (it.hasNext()) {
+            Scatter s = it.next();
+            s.age++;
+            for (int i = 0; i < s.strips.size(); i++) {
+                Vec3 p = s.base.add(s.vel.get(i).scale(s.age));
+                s.strips.get(i).teleportTo(p.x, p.y, p.z);
+                spin(s.strips.get(i), (float) (s.age * 0.3 + i), 1.0f);
+            }
+            if (s.age >= 14) {
+                for (Display.ItemDisplay d : s.strips) d.discard();
+                it.remove();
+            }
+        }
     }
 
     private static void tickTimers(long now) {
@@ -370,6 +623,11 @@ public final class DsfPaperVisuals {
         tickStunVisuals(now);
         for (Arrow a : new ArrayList<>(ARROW_TARGETS.values())) drawArrow(a, now);
         tickTimers(now);
+        tickExBeams();
+        tickChainFx();
+        tickSkyBeams();
+        tickDeathFx();
+        tickScatters();
     }
 
     private static void tickBeams() {
@@ -479,7 +737,13 @@ public final class DsfPaperVisuals {
         for (Sphere s : SPHERES) for (Display.ItemDisplay d : s.rings) d.discard();
         for (Timer t : TIMERS.values()) t.display.discard();
         for (StunVisual v : STUN_VISUALS.values()) v.bar.removeAllPlayers();
+        for (ExBeam b : EX_BEAMS) for (Display.ItemDisplay d : b.strips) d.discard();
+        for (ChainFx c : CHAIN_FX) for (Display.ItemDisplay d : c.marks) d.discard();
+        for (DeathFx d : DEATH_FX) for (Display.ItemDisplay r : d.runes) r.discard();
+        for (Scatter s : SCATTERS) for (Display.ItemDisplay d : s.strips) d.discard();
         BEAMS.clear(); SPHERES.clear(); ARROW_TARGETS.clear();
         STUN_VISUALS.clear(); TIMERS.clear();
+        EX_BEAMS.clear(); CHAIN_FX.clear(); SKY_BEAMS.clear();
+        DEATH_FX.clear(); SCATTERS.clear();
     }
 }

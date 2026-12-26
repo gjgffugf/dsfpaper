@@ -72,6 +72,7 @@ public final class DsfPaperClient implements ClientModInitializer {
         ItemStack hand = client.player.getMainHandItem();
         boolean stun = hand.getItem() == DsfPaperItems.STUN;
         boolean track = hand.getItem() == DsfPaperItems.TRACK;
+        boolean exorcism = hand.getItem() == DsfPaperItems.EXORCISM;
         boolean down = client.options.keyAttack.isDown();
 
         if (stun && hand.getCount() >= 60) {
@@ -96,7 +97,7 @@ public final class DsfPaperClient implements ClientModInitializer {
         }
         holdTicks = 0; burstSent = false;
 
-        if (down && !prevAttack && (stun || track)) {
+        if (down && !prevAttack && (stun || track || exorcism)) {
             if (sendable(client, DsfPaperPayloads.Fire.TYPE)) {
                 safeSend(new DsfPaperPayloads.Fire());
             }

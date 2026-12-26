@@ -73,11 +73,20 @@ public final class Visuals {
         long until;
     }
 
+    /** 生物在定身结束爆炸中死亡：符咒向四周散开 */
+    private static final class Scatter {
+        Location base;
+        final List<ItemDisplay> strips = new ArrayList<>();
+        final List<Vector> vel = new ArrayList<>();
+        int age;
+    }
+
     private final DsfPaperPlugin plugin;
     private final List<Beam> beams = new ArrayList<>();
     private final List<Sphere> spheres = new ArrayList<>();
     private final Map<UUID, Arrow> arrows = new HashMap<>();
     private final Map<UUID, Timer> timers = new HashMap<>();
+    private final List<Scatter> scatters = new ArrayList<>();
     private BukkitRunnable task;
 
     Visuals(DsfPaperPlugin plugin) { this.plugin = plugin; }
@@ -243,6 +252,36 @@ public final class Visuals {
         s.phase += 0.14;
     }
 
+    /** 生物在定身结束爆炸中死亡：符咒向四周散开（替代普通爆点） */
+    void scatterTalismans(Location loc) {
+        Scatter s = new Scatter();
+        s.base = loc.clone().add(0, 0.8, 0);
+        for (int i = 0; i < 8; i++) {
+            double a = i * Math.PI * 2 / 8;
+            s.strips.add(spawnItem(s.base.clone()));
+            s.vel.add(new Vector(Math.cos(a) * 0.22, 0.10 + (i % 3) * 0.03,
+                    Math.sin(a) * 0.22));
+        }
+        scatters.add(s);
+    }
+
+    private void tickScatters() {
+        Iterator<Scatter> it = scatters.iterator();
+        while (it.hasNext()) {
+            Scatter s = it.next();
+            s.age++;
+            for (int i = 0; i < s.strips.size(); i++) {
+                ItemDisplay d = s.strips.get(i);
+                d.teleport(s.base.clone().add(s.vel.get(i).clone().multiply(s.age)));
+                spin(d, (float) (s.age * 0.3 + i), 1.0f);
+            }
+            if (s.age >= 14) {
+                for (ItemDisplay d : s.strips) d.remove();
+                it.remove();
+            }
+        }
+    }
+
     // ---------- 头顶倒计时（TextDisplay，切换数字无残留） ----------
 
     void startTimer(LivingEntity target, long until) {
@@ -342,6 +381,7 @@ public final class Visuals {
         tickSpheres();
         tickArrows();
         tickTimers();
+        tickScatters();
     }
 
     private void tickBeams() {
@@ -439,6 +479,7 @@ public final class Visuals {
         for (Sphere s : spheres) for (ItemDisplay d : s.rings) d.remove();
         for (Arrow a : arrows.values()) if (a.display != null) a.display.remove();
         for (Timer t : timers.values()) t.display.remove();
-        beams.clear(); spheres.clear(); arrows.clear(); timers.clear();
+        for (Scatter s : scatters) for (ItemDisplay d : s.strips) d.remove();
+        beams.clear(); spheres.clear(); arrows.clear(); timers.clear(); scatters.clear();
     }
 }

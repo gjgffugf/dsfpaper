@@ -97,13 +97,15 @@ public final class StunManager implements Listener {
     private void chainStun(LivingEntity center, Player caster, double seconds) {
         Location loc = center.getLocation();
         for (org.bukkit.entity.Entity e : center.getNearbyEntities(2, 2, 2)) {
-            if (!(e instanceof LivingEntity le) || e.equals(center)) continue;
+            if (!(e instanceof LivingEntity le) || e.equals(center) || e.equals(caster)) continue; // 使用者不会被自己符咒定住
             if (e.getLocation().distance(loc) > 2.0) continue;
             apply(le, caster, seconds, false);
         }
     }
 
     public void apply(LivingEntity target, Player caster, double seconds, boolean sound) {
+        // 施法者永远不会被自己的符咒定住，但其它玩家照常被定
+        if (caster != null && target.getUniqueId().equals(caster.getUniqueId())) return;
         UUID id = target.getUniqueId();
         State s = states.get(id);
         if (s != null) {
@@ -208,22 +210,29 @@ public final class StunManager implements Listener {
         if (doExplode) explode(s.target);
     }
 
-    /** 定身结束：半径 1 格爆开伤害，玩家 2 / 中立或普通动物 4 / 怪物 8 */
+    /** 定身结束：半径 1 格爆开伤害，玩家 2 / 中立或普通动物 4 / 怪物 16 */
     private void explode(LivingEntity center) {
         Location l = center.getLocation();
-        plugin.visuals().playExplode(l);
-        damageByKind(center);
+        List<LivingEntity> affected = new ArrayList<>();
         for (org.bukkit.entity.Entity e : center.getNearbyEntities(1, 1, 1)) {
             if (!(e instanceof LivingEntity le)) continue;
             if (e.getLocation().distance(l) > 1.0) continue;
-            damageByKind(le);
+            affected.add(le);
+        }
+        damageByKind(center);
+        for (LivingEntity le : affected) damageByKind(le);
+        // 死亡则符咒散开，没死才用现在的爆点特效
+        if (center.isDead() || !center.isValid()) plugin.visuals().scatterTalismans(l);
+        else plugin.visuals().playExplode(l);
+        for (LivingEntity le : affected) {
+            if (le.isDead() || !le.isValid()) plugin.visuals().scatterTalismans(le.getLocation());
         }
     }
 
     private void damageByKind(LivingEntity le) {
         double dmg;
         if (le instanceof Player) dmg = 2.0;
-        else if (le instanceof org.bukkit.entity.Monster) dmg = 8.0;
+        else if (le instanceof org.bukkit.entity.Monster) dmg = 16.0;
         else dmg = 4.0;
         le.damage(dmg);
     }

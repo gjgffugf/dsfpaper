@@ -1,0 +1,17 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "category": "misc",
+  "pattern": [
+    "GTG",
+    "GNG",
+    " G "
+  ],
+  "key": {
+    "G": "minecraft:gold_ingot",
+    "T": "dsfpaper:track_talisman",
+    "N": "minecraft:nether_star"
+  },
+  "result": {
+    "id": "dsfpaper:exorcism_finger"
+  }
+}
