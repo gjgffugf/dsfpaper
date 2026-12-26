@@ -175,7 +175,7 @@ public final class Visuals {
         b.total = total;
         b.perTick = plugin.stripSpeed() / 20.0;
         b.onHit = onHit;
-        for (int i = 0; i < 3; i++) b.halo.add(spawnItem(start));
+        for (int i = 0; i < 6; i++) b.halo.add(spawnItem(start));
         beams.add(b);
         playCast(caster);
     }
@@ -193,7 +193,7 @@ public final class Visuals {
         if (target == null) b.total = plugin.range();
         b.onHit = onHit;
         b.perTick = plugin.stripSpeed() / 20.0;
-        for (int i = 0; i < 3; i++) b.halo.add(spawnItem(start));
+        for (int i = 0; i < 6; i++) b.halo.add(spawnItem(start));
         beams.add(b);
         playCast(caster);
     }

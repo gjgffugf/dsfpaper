@@ -187,7 +187,7 @@ public final class DsfPaperVisuals {
         b.total = total;
         b.perTick = PER_TICK;
         b.onHit = onHit;
-        for (int i = 0; i < 3; i++) b.halo.add(spawnItem(level, start));
+        for (int i = 0; i < 6; i++) b.halo.add(spawnItem(level, start));
         BEAMS.add(b);
         playCast(caster);
     }
@@ -209,7 +209,7 @@ public final class DsfPaperVisuals {
         }
         b.onHit = onHit;
         b.perTick = PER_TICK;
-        for (int i = 0; i < 3; i++) b.halo.add(spawnItem(level, b.start));
+        for (int i = 0; i < 6; i++) b.halo.add(spawnItem(level, b.start));
         BEAMS.add(b);
         playCast(caster);
     }
