@@ -4,8 +4,6 @@
   "package": "cn.dsfpaper.client.mixin",
   "compatibilityLevel": "JAVA_21",
   "mixins": [
-    "DisplayAccess",
-    "ItemDisplayAccess",
     "ServerGamePacketListenerMixin"
   ],
   "injectors": {

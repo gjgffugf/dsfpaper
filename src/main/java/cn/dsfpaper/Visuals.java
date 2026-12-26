@@ -1,20 +1,15 @@
 package cn.dsfpaper;
 
 import org.bukkit.Bukkit;
-import org.bukkit.entity.EntityType;
+import org.bukkit.Color;
 import org.bukkit.Location;
 import org.bukkit.Particle;
-import org.bukkit.entity.Entity;
-import org.bukkit.entity.ItemDisplay;
+import org.bukkit.Sound;
 import org.bukkit.entity.LivingEntity;
 import org.bukkit.entity.Player;
-import org.bukkit.inventory.ItemStack;
 import org.bukkit.plugin.Plugin;
 import org.bukkit.scheduler.BukkitRunnable;
-import org.bukkit.util.Transformation;
 import org.bukkit.util.Vector;
-import org.joml.Quaternionf;
-import org.joml.Vector3f;
 
 import java.lang.reflect.Method;
 import java.util.ArrayList;
@@ -24,41 +19,49 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 
-/** 全部视觉均由 ItemDisplay 实体实现，不改动玩家背包 */
+/**
+ * 仙逆风金色粒子特效：发射为旋转光环+放射光带+拖尾，命中为 3D 球形环绕粒子，
+ * 追踪为可穿墙的金色光带，箭头为放大的头顶光柱。全部用粒子实现，不残留实体。
+ */
 public final class Visuals {
 
-    private static final class StripFlight {
-        final List<ItemDisplay> strips = new ArrayList<>();
+    private static final Particle.DustOptions GOLD =
+            new Particle.DustOptions(Color.fromRGB(255, 200, 40), 1.6f);
+    private static final Particle.DustOptions GOLD_BRIGHT =
+            new Particle.DustOptions(Color.fromRGB(255, 235, 120), 2.2f);
+
+    /** 沿路径推进的金色能量团（普通符咒 / 追踪符咒共用） */
+    private static final class Beam {
+        Player caster;
+        org.bukkit.World world;
         Location start;
+        Location cur;
         Vector dir;
         double total, traveled, perTick;
-        Runnable onHit;
-        int phase; // 0 飞行 1 渐隐
-        int fadeIndex, fadeWait;
-    }
-
-    private static final class Orbit {
-        LivingEntity target;
-        final List<ItemDisplay> rings = new ArrayList<>();
-        int ticksLeft;
-        double angle;
-    }
-
-    private static final class Homing {
-        ItemDisplay display;
-        Player target;
+        LivingEntity target; // 追踪目标，为空则直线
         Location lastKnown;
         Runnable onHit;
-        double perTick;
-        int ticks;
+        int phase, fadeWait, fadeIndex, ticks;
+        double spin;
+    }
+
+    /** 3D 球形环绕粒子 */
+    private static final class Sphere {
+        LivingEntity target;
+        int ticksLeft;
+        double phase;
+    }
+
+    private static final class Arrow {
+        UUID viewer;
+        LivingEntity target;
+        org.bukkit.entity.ItemDisplay display;
     }
 
     private final DsfPaperPlugin plugin;
-    private final List<StripFlight> flights = new ArrayList<>();
-    private final List<Orbit> orbits = new ArrayList<>();
-    private final List<Homing> homings = new ArrayList<>();
-    private final Map<UUID, UUID> arrowTargets = new HashMap<>();
-    private final Map<UUID, ItemDisplay> arrows = new HashMap<>();
+    private final List<Beam> beams = new ArrayList<>();
+    private final List<Sphere> spheres = new ArrayList<>();
+    private final Map<UUID, Arrow> arrows = new HashMap<>();
     private BukkitRunnable task;
 
     Visuals(DsfPaperPlugin plugin) { this.plugin = plugin; }
@@ -72,217 +75,289 @@ public final class Visuals {
         task.runTaskTimer(plugin, 0L, 1L);
     }
 
-    private ItemDisplay spawnDisplay(Location loc, ItemStack item) {
-        Entity e = loc.getWorld().spawnEntity(loc, EntityType.ITEM_DISPLAY);
-        ItemDisplay d = (ItemDisplay) e;
-        d.setPersistent(false);
-        d.setItemStack(item);
-        return d;
+    // ---------- 音效 ----------
+
+    /** 发射：低沉法术起手 + 金色泛音 */
+    void playCast(Player caster) {
+        Location l = caster.getEyeLocation();
+        l.getWorld().playSound(l, Sound.ENTITY_EVOKER_CAST_SPELL, 1.4f, 1.2f);
+        l.getWorld().playSound(l, Sound.BLOCK_BEACON_ACTIVATE, 0.8f, 1.6f);
     }
 
-    private static void spin(ItemDisplay d, float radians, float scale) {
-        try {
-            d.setTransformation(new Transformation(
-                    new Vector3f(0, 0, 0),
-                    new Quaternionf().rotateY(radians),
-                    new Vector3f(scale, scale, scale),
-                    new Quaternionf()));
-        } catch (Throwable ignored) { }
+    /** 命中：金色升调 + 空间嗡鸣 */
+    void playHit(Location l) {
+        l.getWorld().playSound(l, Sound.ENTITY_PLAYER_LEVELUP, 1.2f, 1.5f);
+        l.getWorld().playSound(l, Sound.ENTITY_ENDERMAN_TELEPORT, 1.0f, 0.7f);
     }
 
-    /** 六张长黄符边旋转边飞向准星/目标位置，命中后从使用者位置按顺序渐隐 */
+    // ---------- 仙逆风金色粒子核 ----------
+
+    /** 在 center 处画一组金色旋转光环 + 放射光带（垂直 dir 平面） */
+    private void goldCore(Location center, Vector dir, double radius, double spin, int spokes) {
+        Vector right = dir.clone().crossProduct(new Vector(0, 1, 0));
+        if (right.lengthSquared() < 0.001) right = new Vector(1, 0, 0);
+        right.normalize();
+        Vector up = right.clone().crossProduct(dir).normalize();
+        org.bukkit.World w = center.getWorld();
+        // 双层旋转环
+        for (int ring = 0; ring < 2; ring++) {
+            double r = radius * (ring == 0 ? 1.0 : 0.62);
+            for (int i = 0; i < 18; i++) {
+                double a = spin * (ring == 0 ? 1 : -1.6) + i * Math.PI * 2 / 18;
+                Location p = center.clone().add(right.clone().multiply(Math.cos(a) * r))
+                        .add(up.clone().multiply(Math.sin(a) * r));
+                w.spawnParticle(Particle.DUST, p, 1, 0, 0, 0, 0, ring == 0 ? GOLD : GOLD_BRIGHT);
+            }
+        }
+        // 放射光带（长条感）
+        for (int s = 0; s < spokes; s++) {
+            double a = spin * 1.3 + s * Math.PI * 2 / spokes;
+            for (double d = 0.35; d <= 2.4; d += 0.32) {
+                Location p = center.clone().add(right.clone().multiply(Math.cos(a) * radius * d))
+                        .add(up.clone().multiply(Math.sin(a) * radius * d))
+                        .add(dir.clone().multiply(Math.sin(a * 3 + spin) * 0.18));
+                w.spawnParticle(Particle.DUST, p, 1, 0, 0, 0, 0, GOLD);
+            }
+        }
+        // 中心亮点
+        w.spawnParticle(Particle.END_ROD, center, 3, 0.1, 0.1, 0.1, 0.02);
+    }
+
+    /** 命中瞬间的大爆发：金色球壳 + 放射束 */
+    private void burstFx(Location center, Vector dir) {
+        org.bukkit.World w = center.getWorld();
+        for (int i = 0; i < 40; i++) {
+            double a = i * 2.399963; // 黄金角
+            double y = 1 - 2.0 * (i + 0.5) / 40;
+            double r = Math.sqrt(1 - y * y);
+            Location p = center.clone().add(Math.cos(a) * r * 1.5, y * 1.5, Math.sin(a) * r * 1.5);
+            w.spawnParticle(Particle.DUST, p, 2, 0.03, 0.03, 0.03, 0, GOLD_BRIGHT);
+        }
+        goldCore(center, dir, 1.1, 0, 8);
+        playHit(center);
+    }
+
+    // ---------- 发射 ----------
+
+    /** 普通符咒：金色能量团沿准星/目标方向以 30 格/秒推进，命中后残迹按顺序渐隐 */
     void launchStrips(Player caster, Location end, Runnable onHit) {
         Location start = caster.getEyeLocation();
-        Vector delta = end.clone().toVector().subtract(start.toVector());
+        Vector delta = end.toVector().subtract(start.toVector());
         double total = delta.length();
-        if (total < 0.5) { if (onHit != null) onHit.run(); return; }
-        StripFlight f = new StripFlight();
-        f.start = start.clone();
-        f.dir = delta.normalize();
-        f.total = total;
-        f.perTick = plugin.stripSpeed() / 20.0;
-        f.onHit = onHit;
-        ItemStack strip = plugin.items().stripItem();
-        for (int i = 0; i < 6; i++) {
-            f.strips.add(spawnDisplay(start.clone().add(f.dir.clone().multiply(-i * 0.45)), strip));
-        }
-        flights.add(f);
+        if (total < 0.5) { if (onHit != null) onHit.run(); burstFx(end, new Vector(0, 1, 0)); return; }
+        Beam b = new Beam();
+        b.caster = caster;
+        b.world = start.getWorld();
+        b.start = start.clone();
+        b.cur = start.clone();
+        b.dir = delta.normalize();
+        b.total = total;
+        b.perTick = plugin.stripSpeed() / 20.0;
+        b.onHit = onHit;
+        beams.add(b);
+        playCast(caster);
     }
 
-    /** 追踪符咒：一张符咒自动追踪，可穿墙，目标瞬移后立即改向 */
-    void launchHoming(Player caster, Player target, Runnable onHit) {
+    /** 追踪符咒：金色光带自动追踪（可穿墙、跟随瞬移），发射一张符咒的模型改成粒子团 */
+    void launchHoming(Player caster, LivingEntity target, Runnable onHit) {
         Location start = caster.getEyeLocation();
-        Homing h = new Homing();
-        h.display = spawnDisplay(start, plugin.items().createTrack());
-        h.target = target;
-        h.lastKnown = target != null ? target.getEyeLocation() : plugin.rayEnd(caster, plugin.range());
-        h.onHit = onHit;
-        h.perTick = plugin.stripSpeed() / 20.0;
-        homings.add(h);
+        Beam b = new Beam();
+        b.caster = caster;
+        b.world = start.getWorld();
+        b.start = start.clone();
+        b.cur = start.clone();
+        b.dir = caster.getEyeLocation().getDirection().normalize();
+        b.target = target;
+        b.lastKnown = target != null ? target.getEyeLocation() : plugin.rayEnd(caster, plugin.range());
+        b.onHit = onHit;
+        b.perTick = plugin.stripSpeed() / 20.0;
+        beams.add(b);
+        playCast(caster);
     }
 
-    /** 命中后目标周围环绕 10 张黄符 */
-    void startOrbit(LivingEntity target, int ticks) {
-        stopOrbit(target);
-        Orbit o = new Orbit();
-        o.target = target;
-        o.ticksLeft = ticks;
-        ItemStack strip = plugin.items().stripItem();
-        for (int i = 0; i < 10; i++) o.rings.add(spawnDisplay(target.getLocation(), strip));
-        orbits.add(o);
+    // ---------- 球形环绕 ----------
+
+    /** 命中后 3D 球形环绕粒子（替换单向 10 张黄符环绕） */
+    void startSphere(LivingEntity target, int ticks) {
+        stopSphere(target);
+        Sphere s = new Sphere();
+        s.target = target;
+        s.ticksLeft = ticks;
+        spheres.add(s);
     }
 
-    void stopOrbit(LivingEntity target) {
-        Iterator<Orbit> it = orbits.iterator();
-        while (it.hasNext()) {
-            Orbit o = it.next();
-            if (!o.target.getUniqueId().equals(target.getUniqueId())) continue;
-            for (ItemDisplay d : o.rings) d.remove();
-            it.remove();
+    void stopSphere(LivingEntity target) {
+        spheres.removeIf(s -> s.target.getUniqueId().equals(target.getUniqueId()));
+    }
+
+    private void drawSphere(Sphere s) {
+        Location c = s.target.getLocation().clone().add(0, 1.0, 0);
+        org.bukkit.World w = c.getWorld();
+        double radius = Math.max(1.3, s.target.getHeight() * 0.9);
+        int n = 36;
+        for (int i = 0; i < n; i++) {
+            double a = i * 2.399963 + s.phase; // 黄金角螺旋，随时间整体旋转
+            double y = 1 - 2.0 * (i + 0.5) / n;
+            double r = Math.sqrt(Math.max(0, 1 - y * y));
+            Location p = c.clone().add(Math.cos(a) * r * radius, y * radius, Math.sin(a) * r * radius);
+            w.spawnParticle(Particle.DUST, p, 1, 0, 0, 0, 0,
+                    (i % 4 == 0) ? GOLD_BRIGHT : GOLD);
         }
+        // 赤道 + 倾斜双环，强化 3D 球形感
+        for (int ring = 0; ring < 2; ring++) {
+            for (int i = 0; i < 20; i++) {
+                double a = i * Math.PI * 2 / 20 + s.phase * (ring == 0 ? 1.5 : -1.1);
+                double x = Math.cos(a) * radius, z = Math.sin(a) * radius;
+                double y = ring == 0 ? 0 : x * 0.55;
+                Location p = c.clone().add(x, y, z);
+                w.spawnParticle(Particle.END_ROD, p, 1, 0, 0, 0, 0);
+            }
+        }
+        s.phase += 0.12;
     }
+
+    // ---------- 追踪箭头 ----------
 
     /** 让指示箭头只出现在开启追踪指标的玩家屏幕上 */
-    private void makeViewerOnly(ItemDisplay display, Player viewer) {
+    private void makeViewerOnly(org.bukkit.entity.Entity display, Player viewer) {
         try {
             Method m = display.getClass().getMethod("setVisibleByDefault", boolean.class);
             m.invoke(display, false);
         } catch (Throwable ignored) { }
         try {
-            Method m = viewer.getClass().getMethod("showEntity", Plugin.class, Entity.class);
+            Method m = viewer.getClass().getMethod("showEntity", Plugin.class, org.bukkit.entity.Entity.class);
             m.invoke(viewer, plugin, display);
         } catch (Throwable ignored) { }
     }
 
-    /** 目标头顶的向下箭头；传 null 移除 */
-    void setArrowTarget(Player viewer, Player target) {
+    /** 目标头顶放大的向下箭头 + 金色光柱（远处也看得清） */
+    void setArrowTarget(Player viewer, LivingEntity target) {
         UUID id = viewer.getUniqueId();
-        if (target == null) {
-            arrowTargets.remove(id);
-            ItemDisplay old = arrows.remove(id);
-            if (old != null) old.remove();
-        } else {
-            arrowTargets.put(id, target.getUniqueId());
-        }
+        Arrow old = arrows.remove(id);
+        if (old != null && old.display != null) old.display.remove();
+        if (target == null) return;
+        Arrow a = new Arrow();
+        a.viewer = id;
+        a.target = target;
+        org.bukkit.entity.Entity e = target.getWorld().spawnEntity(
+                target.getLocation().clone().add(0, 2.4, 0), org.bukkit.entity.EntityType.ITEM_DISPLAY);
+        org.bukkit.entity.ItemDisplay d = (org.bukkit.entity.ItemDisplay) e;
+        d.setPersistent(false);
+        d.setItemStack(plugin.items().arrowItem());
+        try {
+            d.setTransformation(new org.bukkit.util.Transformation(
+                    new org.joml.Vector3f(0, 0, 0),
+                    new org.joml.Quaternionf().rotateY(0),
+                    new org.joml.Vector3f(3.0f, 3.0f, 3.0f), // 放大 3 倍
+                    new org.joml.Quaternionf()));
+        } catch (Throwable ignored) { }
+        makeViewerOnly(d, viewer);
+        a.display = d;
+        arrows.put(id, a);
     }
 
+    // ---------- tick ----------
+
     private void tick() {
-        tickStrips();
-        tickOrbits();
-        tickHomings();
+        tickBeams();
+        tickSpheres();
         tickArrows();
     }
 
-    private void tickStrips() {
-        Iterator<StripFlight> it = flights.iterator();
+    private void tickBeams() {
+        Iterator<Beam> it = beams.iterator();
         while (it.hasNext()) {
-            StripFlight f = it.next();
-            if (f.phase == 0) {
-                f.traveled += f.perTick;
-                for (int i = 0; i < f.strips.size(); i++) {
-                    double d = Math.max(0, Math.min(f.total, f.traveled - i * 0.45));
-                    ItemDisplay disp = f.strips.get(i);
-                    disp.teleport(f.start.clone().add(f.dir.clone().multiply(d)));
-                    spin(disp, (float) (System.currentTimeMillis() / 90.0 + i * 0.6), 1.0f);
+            Beam b = it.next();
+            if (b.phase == 0) {
+                b.ticks++;
+                b.spin += 0.28;
+                Location dest;
+                if (b.target != null) {
+                    if (b.target.isValid()) { dest = b.target.getEyeLocation(); b.lastKnown = dest.clone(); }
+                    else dest = b.lastKnown;
+                    if (dest == null || dest.getWorld() != b.world) { it.remove(); continue; }
+                } else {
+                    b.traveled += b.perTick;
+                    dest = b.start.clone().add(b.dir.clone().multiply(b.total));
                 }
-                if (f.traveled >= f.total) {
-                    if (f.onHit != null) f.onHit.run();
-                    f.phase = 1;
-                    for (int i = 0; i < f.strips.size(); i++) {
-                        f.strips.get(i).teleport(
-                                f.start.clone().add(f.dir.clone().multiply(f.total * (i + 1) / 7.0)));
-                    }
+                Vector v = dest.toVector().subtract(b.cur.toVector());
+                double remaining = v.length();
+                if (remaining < 1.3 || (b.target == null && b.traveled >= b.total)) {
+                    burstFx(dest, b.dir.lengthSquared() > 0 ? b.dir : new Vector(0, 1, 0));
+                    if (b.onHit != null) b.onHit.run();
+                    b.phase = 1;
+                    b.total = b.cur.toVector().distance(b.start.toVector());
+                    continue;
                 }
+                b.dir = v.clone().normalize();
+                b.cur.add(b.dir.clone().multiply(Math.min(b.perTick, remaining)));
+                // 主光核 + 拖尾残迹
+                goldCore(b.cur, b.dir, 0.9, b.spin, 6);
+                for (int t = 1; t <= 3; t++) {
+                    Location trail = b.cur.clone().subtract(b.dir.clone().multiply(t * 0.6));
+                    b.world.spawnParticle(Particle.DUST, trail, 2, 0.12, 0.12, 0.12, 0, GOLD);
+                }
+                if (b.ticks > 400) { b.phase = 1; }
             } else {
-                if (++f.fadeWait % 4 == 0) {
-                    if (f.fadeIndex < f.strips.size()) {
-                        ItemDisplay d = f.strips.get(f.fadeIndex++);
-                        Location loc = d.getLocation();
-                        loc.getWorld().spawnParticle(Particle.END_ROD, loc, 6,
-                                0.15, 0.15, 0.15, 0.02);
-                        d.remove();
-                    } else {
-                        it.remove();
-                    }
+                // 从使用者位置沿路径按顺序渐隐的残迹
+                if (++b.fadeWait % 3 == 0) {
+                    double d = b.total * (b.fadeIndex + 1) / 10.0;
+                    Location p = b.start.clone().add(b.dir.clone().multiply(d));
+                    b.world.spawnParticle(Particle.END_ROD, p, 4, 0.15, 0.15, 0.15, 0.02);
+                    if (++b.fadeIndex >= 10 || b.total <= 0) it.remove();
                 }
             }
         }
     }
 
-    private void tickOrbits() {
-        Iterator<Orbit> it = orbits.iterator();
+    private void tickSpheres() {
+        Iterator<Sphere> it = spheres.iterator();
         while (it.hasNext()) {
-            Orbit o = it.next();
-            if (--o.ticksLeft <= 0 || !o.target.isValid()) {
-                for (ItemDisplay d : o.rings) d.remove();
-                it.remove();
-                continue;
-            }
-            for (int i = 0; i < o.rings.size(); i++) {
-                double a = o.angle + i * (Math.PI * 2 / o.rings.size());
-                Location loc = o.target.getLocation().clone().add(
-                        Math.cos(a) * 1.3, 0.9 + Math.sin(a * 2) * 0.25, Math.sin(a) * 1.3);
-                o.rings.get(i).teleport(loc);
-                spin(o.rings.get(i), (float) a, 1.0f);
-            }
-            o.angle += 0.16;
-        }
-    }
-
-    private void tickHomings() {
-        Iterator<Homing> it = homings.iterator();
-        while (it.hasNext()) {
-            Homing h = it.next();
-            Location cur = h.display.getLocation();
-            Location dest;
-            if (h.target != null && h.target.isOnline()) {
-                dest = h.target.getEyeLocation();
-                h.lastKnown = dest.clone(); // 跟随瞬移
-            } else {
-                dest = h.lastKnown;
-            }
-            if (dest == null || dest.getWorld() == null || dest.getWorld() != cur.getWorld()) {
-                h.display.remove(); it.remove(); continue;
-            }
-            Vector v = dest.clone().toVector().subtract(cur.toVector());
-            if (v.length() < 1.3) {
-                if (h.onHit != null) h.onHit.run();
-                h.display.remove(); it.remove(); continue;
-            }
-            h.display.teleport(cur.clone().add(v.normalize().multiply(h.perTick)));
-            spin(h.display, (float) (h.ticks * 0.35), 1.0f);
-            if (++h.ticks > 220) { h.display.remove(); it.remove(); }
+            Sphere s = it.next();
+            if (--s.ticksLeft <= 0 || !s.target.isValid()) { it.remove(); continue; }
+            drawSphere(s);
         }
     }
 
     private void tickArrows() {
-        for (Map.Entry<UUID, UUID> entry : new HashMap<>(arrowTargets).entrySet()) {
-            UUID viewerId = entry.getKey();
-            Player viewer = Bukkit.getPlayer(viewerId);
-            Player target = Bukkit.getPlayer(entry.getValue());
-            ItemDisplay arrow = arrows.get(viewerId);
-            if (viewer == null || !viewer.isOnline() || target == null || !target.isOnline()
-                    || target.getWorld() != viewer.getWorld()) {
-                if (arrow != null) { arrow.remove(); arrows.remove(viewerId); }
+        Iterator<Map.Entry<UUID, Arrow>> it = arrows.entrySet().iterator();
+        while (it.hasNext()) {
+            Map.Entry<UUID, Arrow> e = it.next();
+            Arrow a = e.getValue();
+            Player viewer = Bukkit.getPlayer(a.viewer);
+            if (viewer == null || !viewer.isOnline() || !a.target.isValid()
+                    || viewer.getWorld() != a.target.getWorld()) {
+                if (a.display != null) a.display.remove();
+                it.remove();
                 continue;
             }
-            if (arrow == null || arrow.isDead()) {
-                arrow = spawnDisplay(target.getLocation().add(0, 1.9, 0), plugin.items().arrowItem());
-                makeViewerOnly(arrow, viewer);
-                arrows.put(viewerId, arrow);
+            Location c = a.target.getLocation().clone().add(0, 2.4, 0);
+            if (a.display == null || a.display.isDead()) {
+                org.bukkit.entity.Entity en = c.getWorld().spawnEntity(
+                        c, org.bukkit.entity.EntityType.ITEM_DISPLAY);
+                a.display = (org.bukkit.entity.ItemDisplay) en;
+                a.display.setPersistent(false);
+                a.display.setItemStack(plugin.items().arrowItem());
+                try {
+                    a.display.setTransformation(new org.bukkit.util.Transformation(
+                            new org.joml.Vector3f(), new org.joml.Quaternionf(),
+                            new org.joml.Vector3f(3, 3, 3), new org.joml.Quaternionf()));
+                } catch (Throwable ignored) { }
+                makeViewerOnly(a.display, viewer);
             }
-            double bob = Math.sin(System.currentTimeMillis() / 200.0) * 0.12;
-            arrow.teleport(target.getLocation().clone().add(0, 1.9 + bob, 0));
-            spin(arrow, (float) (System.currentTimeMillis() / 400.0), 1.0f);
+            double bob = Math.sin(System.currentTimeMillis() / 200.0) * 0.18;
+            a.display.teleport(c.clone().add(0, bob, 0));
+            // 金色光柱：远距离也能看到指示器
+            for (int i = 0; i < 6; i++) {
+                c.getWorld().spawnParticle(Particle.DUST,
+                        c.clone().add(0, 0.4 + i * 0.5, 0), 2, 0.05, 0.05, 0.05, 0, GOLD_BRIGHT);
+            }
         }
     }
 
     void cleanup() {
         if (task != null) task.cancel();
-        for (StripFlight f : flights) for (ItemDisplay d : f.strips) d.remove();
-        for (Orbit o : orbits) for (ItemDisplay d : o.rings) d.remove();
-        for (Homing h : homings) h.display.remove();
-        for (ItemDisplay d : arrows.values()) d.remove();
-        flights.clear(); orbits.clear(); homings.clear(); arrows.clear(); arrowTargets.clear();
+        for (Arrow a : arrows.values()) if (a.display != null) a.display.remove();
+        beams.clear(); spheres.clear(); arrows.clear();
     }
 }

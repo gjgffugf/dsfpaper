@@ -53,6 +53,7 @@ public final class StunManager implements Listener {
         Player caster;
         Location lock;
         long until;
+        double totalSeconds;
         BossBar bar; // 仅玩家
     }
 
@@ -82,17 +83,28 @@ public final class StunManager implements Listener {
     public boolean isStunned(Player p) { return states.containsKey(p.getUniqueId()); }
     public boolean isFrozen(LivingEntity e) { return states.containsKey(e.getUniqueId()); }
 
-    /** 命中：玩家锁位置/交互/指令（仅视角与聊天可用），生物直接冻结 AI */
-    public void apply(LivingEntity target, Player caster) {
+    /** 命中：玩家锁位置/交互/指令（仅视角与聊天可用），生物直接冻结 AI；重复命中时长叠加 */
+    public void apply(LivingEntity target, Player caster, double seconds) {
         UUID id = target.getUniqueId();
-        if (states.containsKey(id)) return;
-        State s = new State();
+        State s = states.get(id);
+        if (s != null) {
+            // 命中两种符咒后定时叠加
+            s.until += (long) (seconds * 1000.0);
+            s.totalSeconds += seconds;
+            plugin.visuals().startSphere(target, (int) ((s.until - System.currentTimeMillis()) / 50));
+            if (target instanceof Player player) {
+                player.sendMessage("§6定身时长叠加 +" + String.format("%.0f", seconds) + "s");
+            }
+            return;
+        }
+        s = new State();
         s.target = target;
         s.caster = caster;
         s.lock = target.getLocation().clone();
-        s.until = System.currentTimeMillis() + (long) (plugin.stunSeconds() * 1000.0);
+        s.until = System.currentTimeMillis() + (long) (seconds * 1000.0);
+        s.totalSeconds = seconds;
         states.put(id, s);
-        plugin.visuals().startOrbit(target, (int) (plugin.stunSeconds() * 20));
+        plugin.visuals().startSphere(target, (int) (seconds * 20));
         if (target instanceof Player player) {
             s.bar = Bukkit.createBossBar("§6定", BarColor.YELLOW, BarStyle.SOLID);
             s.bar.addPlayer(player);
@@ -117,7 +129,7 @@ public final class StunManager implements Listener {
             double left = (s.until - now) / 1000.0;
             if (s.target instanceof Player player) {
                 if (!player.isOnline()) { release(s); it.remove(); continue; }
-                double progress = Math.max(0.0, Math.min(1.0, left / plugin.stunSeconds()));
+                double progress = Math.max(0.0, Math.min(1.0, left / Math.max(0.1, s.totalSeconds)));
                 s.bar.setProgress(progress);
                 s.bar.setTitle("§6定 §e" + String.format("%.1f", left) + "s");
                 player.sendActionBar(Component.text("定 ").color(NamedTextColor.GOLD)
@@ -166,7 +178,7 @@ public final class StunManager implements Listener {
         } else {
             setMobAi(s.target, true);
         }
-        plugin.visuals().stopOrbit(s.target);
+        plugin.visuals().stopSphere(s.target);
     }
 
     void releaseAll() {
@@ -293,16 +305,20 @@ public final class StunManager implements Listener {
         Location dest = target != null ? target.getEyeLocation() : plugin.rayEnd(p,
                 Math.min(plugin.range(), plugin.stripSpeed())); // 未命中时飞 1 秒后散去
         plugin.visuals().launchStrips(p, dest, () -> {
-            if (target != null && target.isValid()) apply(target, p);
+            if (target != null && target.isValid()) apply(target, p, plugin.stunSeconds());
         });
     }
 
     /** 瞬时大范围定身：半径 35 格，60-63 按堆叠数量定住，64 全定；消耗整组 */
     private void burst(Player p, int amount) {
         long now = System.currentTimeMillis();
+        Long cd = cooldown.get(p.getUniqueId());
+        if (cd != null && now < cd) return;
         DsfPaperPlugin.consumeStack(p);
         cooldown.put(p.getUniqueId(), now + plugin.stunCooldown() * 1000L);
         p.setCooldown(Material.ENDER_PEARL, plugin.stunCooldown() * 20);
+        plugin.visuals().playCast(p);
+        plugin.visuals().playHit(p.getLocation());
 
         double r = plugin.burstRadius();
         Location center = p.getLocation();
@@ -318,10 +334,21 @@ public final class StunManager implements Listener {
         int n = 0;
         for (LivingEntity le : candidates) {
             if (n >= limit) break;
-            apply(le, p);
+            apply(le, p, plugin.stunSeconds());
             n++;
         }
         p.sendMessage("§6大范围定身：半径 " + (int) r + " 格内定住 " + n + " 个生物（消耗一整组）");
         p.sendActionBar(Component.text("定 × " + n).color(NamedTextColor.GOLD));
+    }
+
+    /** 客户端 mod 长按 2 秒后发来的大招信号（联机精确触发，不依赖挥手包近似） */
+    void clientBurst(Player p) {
+        if (isStunned(p)) return;
+        ItemStack item = p.getInventory().getItemInMainHand();
+        if (!plugin.items().isStun(item)) return;
+        int amount = item.getAmount();
+        if (amount < 60) return;
+        charges.remove(p.getUniqueId());
+        burst(p, amount);
     }
 }

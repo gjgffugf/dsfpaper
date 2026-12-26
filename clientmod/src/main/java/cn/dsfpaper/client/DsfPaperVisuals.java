@@ -1,27 +1,19 @@
 package cn.dsfpaper.client;
 
-import cn.dsfpaper.client.mixin.DisplayAccess;
-import cn.dsfpaper.client.mixin.ItemDisplayAccess;
-import com.mojang.math.Transformation;
 import net.minecraft.ChatFormatting;
-import net.minecraft.core.component.DataComponents;
 import net.minecraft.core.particles.DustParticleOptions;
+import net.minecraft.core.particles.ParticleOptions;
 import net.minecraft.core.particles.ParticleTypes;
 import net.minecraft.network.chat.Component;
-import net.minecraft.resources.Identifier;
 import net.minecraft.server.level.ServerBossEvent;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.sounds.SoundEvents;
+import net.minecraft.sounds.SoundSource;
 import net.minecraft.world.BossEvent;
-import net.minecraft.world.entity.Display;
 import net.minecraft.world.entity.Entity;
-import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.LivingEntity;
-import net.minecraft.world.item.ItemStack;
-import net.minecraft.world.item.Items;
 import net.minecraft.world.phys.Vec3;
-import org.joml.Quaternionf;
-import org.joml.Vector3f;
 
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -31,143 +23,203 @@ import java.util.Map;
 import java.util.UUID;
 
 /**
- * 单机（内置服务端）完整视觉：与服务端插件 Visuals 一一对应。
- * 六张旋转长黄符 / 命中后渐隐 / 10 张黄符环绕 / 向下追踪箭头 /
- * 金色 BossBar + 动态金色边框粒子 + ActionBar「定 X.Xs」/ 自动追踪符咒穿墙跟随瞬移。
+ * 单机（内置服务端）完整视觉：与服务端插件同参数同节奏。
+ * 仙逆风金色粒子发射特效、命中 3D 球形环绕粒子、放大追踪箭头光柱、
+ * 金色 BossBar + 动态金色边框 + ActionBar「定 X.Xs」。
  */
 public final class DsfPaperVisuals {
 
-    private static final int GOLD = 0xFFFFC828; // 与插件 Color.fromRGB(255,200,40) 一致
+    private static final int GOLD = 0xFFFFC828;
+    private static final int GOLD_BRIGHT = 0xFFFFEB78;
+    private static final DustParticleOptions DUST = new DustParticleOptions(GOLD, 1.6f);
+    private static final DustParticleOptions DUST_BRIGHT = new DustParticleOptions(GOLD_BRIGHT, 2.2f);
     private static final double PER_TICK = 30.0 / 20.0;
 
-    private static final class StripFlight {
-        final List<Display.ItemDisplay> strips = new ArrayList<>();
+    private static final class Beam {
         ServerLevel level;
-        Vec3 start, dir;
+        Vec3 start, cur, dir;
         double total, traveled, perTick;
-        Runnable onHit;
-        int phase, fadeIndex, fadeWait;
-    }
-
-    private static final class Orbit {
-        LivingEntity target;
-        final List<Display.ItemDisplay> rings = new ArrayList<>();
-        int ticksLeft;
-        double angle;
-    }
-
-    private static final class Homing {
-        Display.ItemDisplay display;
         Entity target;
         Vec3 lastKnown;
         Runnable onHit;
-        double perTick;
-        int ticks;
+        int phase, fadeWait, fadeIndex, ticks;
+        double spin;
+    }
+
+    private static final class Sphere {
+        LivingEntity target;
+        int ticksLeft;
+        double phase;
     }
 
     private static final class StunVisual {
         ServerPlayer player;
         long until;
+        double totalSeconds;
         ServerBossEvent bar;
     }
 
-    private static final List<StripFlight> FLIGHTS = new ArrayList<>();
-    private static final List<Orbit> ORBITS = new ArrayList<>();
-    private static final List<Homing> HOMINGS = new ArrayList<>();
+    private static final class Arrow {
+        ServerPlayer viewer;
+        Entity target;
+    }
+
+    private static final List<Beam> BEAMS = new ArrayList<>();
+    private static final List<Sphere> SPHERES = new ArrayList<>();
     private static final Map<UUID, StunVisual> STUN_VISUALS = new HashMap<>();
-    private static final Map<UUID, Entity> ARROW_TARGETS = new HashMap<>();
-    private static final Map<UUID, Display.ItemDisplay> ARROWS = new HashMap<>();
+    private static final Map<UUID, Arrow> ARROW_TARGETS = new HashMap<>();
     private static net.minecraft.server.MinecraftServer SERVER;
 
     private DsfPaperVisuals() { }
 
-    /** 有图案的纸：用 item_model 组件指向 mod 内置模型 */
-    private static ItemStack modelPaper(String model) {
-        ItemStack stack = new ItemStack(Items.PAPER);
-        stack.set(DataComponents.ITEM_MODEL, Identifier.fromNamespaceAndPath("dsfpaper", model));
-        return stack;
+    public static void setServer(net.minecraft.server.MinecraftServer server) { SERVER = server; }
+    public static void clearServer() { SERVER = null; }
+    public static net.minecraft.server.MinecraftServer server() { return SERVER; }
+
+    // ---------- 音效 ----------
+
+    public static void playCast(ServerPlayer p) {
+        Vec3 v = p.getEyePosition();
+        ServerLevel l = (ServerLevel) p.level();
+        l.playSound(null, v.x, v.y, v.z, SoundEvents.EVOKER_CAST_SPELL, SoundSource.PLAYERS, 1.4f, 1.2f);
+        l.playSound(null, v.x, v.y, v.z, SoundEvents.BEACON_ACTIVATE, SoundSource.PLAYERS, 0.8f, 1.6f);
     }
 
-    private static Display.ItemDisplay spawn(ServerLevel level, Vec3 pos, ItemStack item) {
-        Display.ItemDisplay d = new Display.ItemDisplay(EntityType.ITEM_DISPLAY, level);
-        ((ItemDisplayAccess) d).dsfpaper$setItemStack(item);
-        d.setNoGravity(true);
-        d.setPos(pos.x, pos.y, pos.z);
-        level.addFreshEntity(d);
-        return d;
+    public static void playHit(ServerLevel level, Vec3 v) {
+        level.playSound(null, v.x, v.y, v.z, SoundEvents.PLAYER_LEVELUP, SoundSource.PLAYERS, 1.2f, 1.5f);
+        level.playSound(null, v.x, v.y, v.z, SoundEvents.ENDERMAN_TELEPORT, SoundSource.PLAYERS, 1.0f, 0.7f);
     }
 
-    private static void spin(Display.ItemDisplay d, float radians, float scale) {
-        ((DisplayAccess) d).dsfpaper$setTransformation(new Transformation(
-                new Vector3f(),
-                new Quaternionf().rotateY(radians),
-                new Vector3f(scale, scale, scale),
-                new Quaternionf()));
+    // ---------- 粒子工具 ----------
+
+    private static void particle(ServerLevel l, ParticleOptions o, Vec3 p, int count, double spread) {
+        l.sendParticles(o, p.x, p.y, p.z, count, spread, spread, spread, 0);
     }
 
-    /** 六张长黄符边旋转边飞向准星/目标，命中后从使用者位置按顺序渐隐 */
+    /** 仙逆风金色光核：双层旋转环 + 放射光带 + 中心亮点（垂直于 dir 平面） */
+    private static void goldCore(ServerLevel l, Vec3 center, Vec3 dir, double radius, double spin, int spokes) {
+        Vec3 right = dir.cross(new Vec3(0, 1, 0));
+        if (right.lengthSqr() < 0.001) right = new Vec3(1, 0, 0);
+        right = right.normalize();
+        Vec3 up = right.cross(dir).normalize();
+        for (int ring = 0; ring < 2; ring++) {
+            double r = radius * (ring == 0 ? 1.0 : 0.62);
+            for (int i = 0; i < 18; i++) {
+                double a = spin * (ring == 0 ? 1 : -1.6) + i * Math.PI * 2 / 18;
+                Vec3 p = center.add(right.scale(Math.cos(a) * r)).add(up.scale(Math.sin(a) * r));
+                particle(l, ring == 0 ? DUST : DUST_BRIGHT, p, 1, 0);
+            }
+        }
+        for (int s = 0; s < spokes; s++) {
+            double a = spin * 1.3 + s * Math.PI * 2 / spokes;
+            for (double d = 0.35; d <= 2.4; d += 0.32) {
+                Vec3 p = center.add(right.scale(Math.cos(a) * radius * d))
+                        .add(up.scale(Math.sin(a) * radius * d))
+                        .add(dir.scale(Math.sin(a * 3 + spin) * 0.18));
+                particle(l, DUST, p, 1, 0);
+            }
+        }
+        particle(l, ParticleTypes.END_ROD, center, 3, 0.1);
+    }
+
+    /** 命中瞬间大爆发：金色球壳 + 放射束 + 音效 */
+    private static void burstFx(ServerLevel l, Vec3 center, Vec3 dir) {
+        for (int i = 0; i < 40; i++) {
+            double a = i * 2.399963;
+            double y = 1 - 2.0 * (i + 0.5) / 40;
+            double r = Math.sqrt(Math.max(0, 1 - y * y));
+            particle(l, DUST_BRIGHT, center.add(Math.cos(a) * r * 1.5, y * 1.5, Math.sin(a) * r * 1.5),
+                    2, 0.03);
+        }
+        goldCore(l, center, dir, 1.1, 0, 8);
+        playHit(l, center);
+    }
+
+    // ---------- 发射 ----------
+
+    /** 普通符咒：金色能量团沿准星/目标方向以 30 格/秒推进，命中后残迹按顺序渐隐 */
     public static void launchStrips(ServerPlayer caster, Vec3 end, Runnable onHit) {
         ServerLevel level = (ServerLevel) caster.level();
         Vec3 start = caster.getEyePosition();
         Vec3 delta = end.subtract(start);
         double total = delta.length();
-        if (total < 0.5) { if (onHit != null) onHit.run(); return; }
-        StripFlight f = new StripFlight();
-        f.level = level;
-        f.start = start;
-        f.dir = delta.normalize();
-        f.total = total;
-        f.perTick = PER_TICK;
-        f.onHit = onHit;
-        ItemStack strip = modelPaper("long_talisman");
-        for (int i = 0; i < 6; i++) {
-            f.strips.add(spawn(level, start.add(f.dir.scale(-i * 0.45)), strip));
-        }
-        FLIGHTS.add(f);
+        if (total < 0.5) { if (onHit != null) onHit.run(); burstFx(level, end, new Vec3(0, 1, 0)); return; }
+        Beam b = new Beam();
+        b.level = level;
+        b.start = start;
+        b.cur = start;
+        b.dir = delta.normalize();
+        b.total = total;
+        b.perTick = PER_TICK;
+        b.onHit = onHit;
+        BEAMS.add(b);
+        playCast(caster);
     }
 
-    /** 追踪符咒：一张符咒自动追踪，可穿墙，目标瞬移后立即改向 */
+    /** 追踪符咒：金色光带自动追踪，可穿墙、跟随瞬移 */
     public static void launchHoming(ServerPlayer caster, Entity target, Vec3 fallback, Runnable onHit) {
         ServerLevel level = (ServerLevel) caster.level();
-        Homing h = new Homing();
-        h.display = spawn(level, caster.getEyePosition(), modelPaper("track_talisman"));
-        h.target = target;
-        h.lastKnown = target != null ? target.getEyePosition() : fallback;
-        h.onHit = onHit;
-        h.perTick = PER_TICK;
-        HOMINGS.add(h);
+        Beam b = new Beam();
+        b.level = level;
+        b.start = caster.getEyePosition();
+        b.cur = b.start;
+        b.dir = caster.getViewVector(1.0f).normalize();
+        b.target = target;
+        b.lastKnown = target != null ? target.getEyePosition() : fallback;
+        b.onHit = onHit;
+        b.perTick = PER_TICK;
+        BEAMS.add(b);
+        playCast(caster);
     }
 
-    /** 命中后目标周围环绕 10 张黄符 */
-    public static void startOrbit(LivingEntity target, int ticks) {
-        stopOrbit(target);
-        ServerLevel level = levelOf(target);
-        if (level == null) return;
-        Orbit o = new Orbit();
-        o.target = target;
-        o.ticksLeft = ticks;
-        ItemStack strip = modelPaper("long_talisman");
-        for (int i = 0; i < 10; i++) o.rings.add(spawn(level, target.position(), strip));
-        ORBITS.add(o);
+    // ---------- 3D 球形环绕 ----------
+
+    /** 命中后 3D 球形环绕粒子（替换单向 10 张黄符环绕） */
+    public static void startSphere(LivingEntity target, int ticks) {
+        stopSphere(target);
+        Sphere s = new Sphere();
+        s.target = target;
+        s.ticksLeft = ticks;
+        SPHERES.add(s);
     }
 
-    public static void stopOrbit(LivingEntity target) {
-        Iterator<Orbit> it = ORBITS.iterator();
-        while (it.hasNext()) {
-            Orbit o = it.next();
-            if (!o.target.getUUID().equals(target.getUUID())) continue;
-            for (Display.ItemDisplay d : o.rings) d.discard();
-            it.remove();
+    public static void stopSphere(LivingEntity target) {
+        SPHERES.removeIf(s -> s.target.getUUID().equals(target.getUUID()));
+    }
+
+    private static void drawSphere(Sphere s) {
+        ServerLevel l = (ServerLevel) s.target.level();
+        Vec3 c = s.target.position().add(0, 1.0, 0);
+        double radius = Math.max(1.3, s.target.getBbHeight() * 0.9);
+        int n = 36;
+        for (int i = 0; i < n; i++) {
+            double a = i * 2.399963 + s.phase;
+            double y = 1 - 2.0 * (i + 0.5) / n;
+            double r = Math.sqrt(Math.max(0, 1 - y * y));
+            particle(l, i % 4 == 0 ? DUST_BRIGHT : DUST,
+                    c.add(Math.cos(a) * r * radius, y * radius, Math.sin(a) * r * radius), 1, 0);
         }
+        for (int ring = 0; ring < 2; ring++) {
+            for (int i = 0; i < 20; i++) {
+                double a = i * Math.PI * 2 / 20 + s.phase * (ring == 0 ? 1.5 : -1.1);
+                double x = Math.cos(a) * radius, z = Math.sin(a) * radius;
+                double y = ring == 0 ? 0 : x * 0.55;
+                particle(l, ParticleTypes.END_ROD, c.add(x, y, z), 1, 0);
+            }
+        }
+        s.phase += 0.12;
     }
 
-    /** 玩家被定：金色 BossBar + 动态边框 + ActionBar 剩余时间 */
-    public static void attachPlayerStun(ServerPlayer player, long until) {
+    // ---------- 玩家定身 HUD ----------
+
+    public static void attachPlayerStun(ServerPlayer player, long until, double seconds) {
         UUID id = player.getUUID();
-        if (STUN_VISUALS.containsKey(id)) return;
-        StunVisual v = new StunVisual();
+        StunVisual v = STUN_VISUALS.get(id);
+        if (v != null) { v.until = until; v.totalSeconds += seconds; return; }
+        v = new StunVisual();
         v.player = player;
         v.until = until;
+        v.totalSeconds = seconds;
         v.bar = new ServerBossEvent(Component.literal("定").withStyle(ChatFormatting.GOLD),
                 BossEvent.BossBarColor.YELLOW, BossEvent.BossBarOverlay.PROGRESS);
         v.bar.addPlayer(player);
@@ -181,109 +233,96 @@ public final class DsfPaperVisuals {
         player.displayClientMessage(Component.empty(), true);
     }
 
-    /** 目标头顶的向下箭头；传 null 移除 */
+    // ---------- 追踪箭头（放大 + 光柱，远处可见） ----------
+
     public static void setArrowTarget(ServerPlayer viewer, Entity target) {
         UUID id = viewer.getUUID();
-        if (target == null) {
-            ARROW_TARGETS.remove(id);
-            Display.ItemDisplay old = ARROWS.remove(id);
-            if (old != null) old.discard();
-        } else {
-            ARROW_TARGETS.put(id, target);
+        if (target == null) { ARROW_TARGETS.remove(id); return; }
+        Arrow a = new Arrow();
+        a.viewer = viewer;
+        a.target = target;
+        ARROW_TARGETS.put(id, a);
+    }
+
+    private static void drawArrow(Arrow a, long now) {
+        ServerPlayer viewer = a.viewer;
+        Entity t = a.target;
+        if (viewer.isRemoved() || t.isRemoved() || viewer.level() != t.level()) return;
+        ServerLevel l = (ServerLevel) viewer.level();
+        double x = t.getX(), y = t.getY() + t.getBbHeight() + 1.8, z = t.getZ();
+        double bob = Math.sin(now / 200.0) * 0.18;
+        y += bob;
+        // 向下的大箭头（放大 3 倍，远处也看得清）
+        for (int i = 0; i <= 6; i++) {
+            double d = i * 0.45;
+            particle(l, DUST_BRIGHT, new Vec3(x - d, y + d * 0.9, z), 2, 0);
+            particle(l, DUST_BRIGHT, new Vec3(x + d, y + d * 0.9, z), 2, 0);
+        }
+        particle(l, DUST_BRIGHT, new Vec3(x, y - 0.3, z), 4, 0.15);
+        // 金色光柱
+        for (int i = 0; i < 8; i++) {
+            particle(l, DUST, new Vec3(x, y + 0.5 + i * 0.55, z), 2, 0.05);
         }
     }
+
+    // ---------- tick ----------
 
     public static void tick(long now) {
-        tickStrips(now);
-        tickOrbits();
-        tickHomings(now);
+        tickBeams();
+        tickSpheres();
         tickStunVisuals(now);
-        tickArrows(now);
+        for (Arrow a : new ArrayList<>(ARROW_TARGETS.values())) drawArrow(a, now);
     }
 
-    private static void tickStrips(long now) {
-        Iterator<StripFlight> it = FLIGHTS.iterator();
+    private static void tickBeams() {
+        Iterator<Beam> it = BEAMS.iterator();
         while (it.hasNext()) {
-            StripFlight f = it.next();
-            if (f.phase == 0) {
-                f.traveled += f.perTick;
-                for (int i = 0; i < f.strips.size(); i++) {
-                    double d = Math.max(0, Math.min(f.total, f.traveled - i * 0.45));
-                    Display.ItemDisplay disp = f.strips.get(i);
-                    disp.teleportTo(f.start.x + f.dir.x * d, f.start.y + f.dir.y * d,
-                            f.start.z + f.dir.z * d);
-                    spin(disp, (float) (now / 90.0 + i * 0.6), 1.0f);
+            Beam b = it.next();
+            if (b.phase == 0) {
+                b.ticks++;
+                b.spin += 0.28;
+                Vec3 dest;
+                if (b.target != null) {
+                    if (!b.target.isRemoved()) { dest = b.target.getEyePosition(); b.lastKnown = dest; }
+                    else dest = b.lastKnown;
+                    if (dest == null) { it.remove(); continue; }
+                } else {
+                    b.traveled += b.perTick;
+                    dest = b.start.add(b.dir.scale(b.total));
                 }
-                if (f.traveled >= f.total) {
-                    if (f.onHit != null) f.onHit.run();
-                    f.phase = 1;
-                    for (int i = 0; i < f.strips.size(); i++) {
-                        double d = f.total * (i + 1) / 7.0;
-                        f.strips.get(i).teleportTo(f.start.x + f.dir.x * d,
-                                f.start.y + f.dir.y * d, f.start.z + f.dir.z * d);
-                    }
+                Vec3 v = dest.subtract(b.cur);
+                double remaining = v.length();
+                if (remaining < 1.3 || (b.target == null && b.traveled >= b.total)) {
+                    Vec3 d = b.dir.lengthSqr() > 0 ? b.dir : new Vec3(0, 1, 0);
+                    burstFx(b.level, dest, d);
+                    if (b.onHit != null) b.onHit.run();
+                    b.phase = 1;
+                    b.total = b.cur.distanceTo(b.start);
+                    continue;
                 }
+                b.dir = v.normalize();
+                b.cur = b.cur.add(b.dir.scale(Math.min(b.perTick, remaining)));
+                goldCore(b.level, b.cur, b.dir, 0.9, b.spin, 6);
+                for (int t = 1; t <= 3; t++) {
+                    particle(b.level, DUST, b.cur.subtract(b.dir.scale(t * 0.6)), 2, 0.12);
+                }
+                if (b.ticks > 400) b.phase = 1;
             } else {
-                if (++f.fadeWait % 4 == 0) {
-                    if (f.fadeIndex < f.strips.size()) {
-                        Display.ItemDisplay d = f.strips.get(f.fadeIndex++);
-                        Vec3 p = d.position();
-                        f.level.sendParticles(ParticleTypes.END_ROD, p.x, p.y, p.z,
-                                6, 0.15, 0.15, 0.15, 0.02);
-                        d.discard();
-                    } else {
-                        it.remove();
-                    }
+                if (++b.fadeWait % 3 == 0) {
+                    Vec3 p = b.start.add(b.dir.scale(b.total * (b.fadeIndex + 1) / 10.0));
+                    particle(b.level, ParticleTypes.END_ROD, p, 4, 0.15);
+                    if (++b.fadeIndex >= 10 || b.total <= 0) it.remove();
                 }
             }
         }
     }
 
-    private static void tickOrbits() {
-        Iterator<Orbit> it = ORBITS.iterator();
+    private static void tickSpheres() {
+        Iterator<Sphere> it = SPHERES.iterator();
         while (it.hasNext()) {
-            Orbit o = it.next();
-            if (--o.ticksLeft <= 0 || o.target.isRemoved() || !o.target.isAlive()) {
-                for (Display.ItemDisplay d : o.rings) d.discard();
-                it.remove();
-                continue;
-            }
-            Vec3 c = o.target.position();
-            for (int i = 0; i < o.rings.size(); i++) {
-                double a = o.angle + i * (Math.PI * 2 / o.rings.size());
-                o.rings.get(i).teleportTo(c.x + Math.cos(a) * 1.3,
-                        c.y + 0.9 + Math.sin(a * 2) * 0.25,
-                        c.z + Math.sin(a) * 1.3);
-                spin(o.rings.get(i), (float) a, 1.0f);
-            }
-            o.angle += 0.16;
-        }
-    }
-
-    private static void tickHomings(long now) {
-        Iterator<Homing> it = HOMINGS.iterator();
-        while (it.hasNext()) {
-            Homing h = it.next();
-            Vec3 cur = h.display.position();
-            Vec3 dest;
-            if (h.target != null && !h.target.isRemoved()) {
-                dest = h.target.getEyePosition();
-                h.lastKnown = dest; // 跟随瞬移
-            } else {
-                dest = h.lastKnown;
-            }
-            if (dest == null) { h.display.discard(); it.remove(); continue; }
-            Vec3 v = dest.subtract(cur);
-            if (v.length() < 1.3) {
-                if (h.onHit != null) h.onHit.run();
-                h.display.discard();
-                it.remove();
-                continue;
-            }
-            Vec3 step = v.normalize().scale(h.perTick);
-            h.display.teleportTo(cur.x + step.x, cur.y + step.y, cur.z + step.z);
-            spin(h.display, (float) (h.ticks * 0.35), 1.0f);
-            if (++h.ticks > 220) { h.display.discard(); it.remove(); }
+            Sphere s = it.next();
+            if (--s.ticksLeft <= 0 || s.target.isRemoved() || !s.target.isAlive()) { it.remove(); continue; }
+            drawSphere(s);
         }
     }
 
@@ -298,14 +337,11 @@ public final class DsfPaperVisuals {
                 continue;
             }
             double left = (v.until - now) / 1000.0;
-            double progress = Math.max(0.0, Math.min(1.0, left / 7.0));
-            v.bar.setProgress((float) progress);
+            v.bar.setProgress((float) Math.max(0.0, Math.min(1.0, left / Math.max(0.1, v.totalSeconds))));
             v.bar.setName(Component.literal("定 ").withStyle(ChatFormatting.GOLD)
-                    .append(Component.literal(String.format("%.1fs", left))
-                            .withStyle(ChatFormatting.YELLOW)));
+                    .append(Component.literal(String.format("%.1fs", left)).withStyle(ChatFormatting.YELLOW)));
             v.player.displayClientMessage(Component.literal("定 ").withStyle(ChatFormatting.GOLD)
-                    .append(Component.literal(String.format("%.1fs", left))
-                            .withStyle(ChatFormatting.YELLOW)), true);
+                    .append(Component.literal(String.format("%.1fs", left)).withStyle(ChatFormatting.YELLOW)), true);
             drawGoldBorder(v.player, now);
         }
     }
@@ -323,62 +359,11 @@ public final class DsfPaperVisuals {
         else if (t < 3) { x = 1.0 - 2.0 * (t - 2); y = 0.55; }
         else { x = -1.0; y = 0.55 - 1.1 * (t - 3); }
         Vec3 point = base.add(right.scale(x)).add(up.scale(y));
-        ((ServerLevel) p.level()).sendParticles(new DustParticleOptions(GOLD, 1.2f),
-                point.x, point.y, point.z, 1, 0, 0, 0, 0);
-    }
-
-    private static void tickArrows(long now) {
-        for (Map.Entry<UUID, Entity> entry : new HashMap<>(ARROW_TARGETS).entrySet()) {
-            UUID viewerId = entry.getKey();
-            ServerPlayer viewer = viewerOf(viewerId);
-            Entity target = entry.getValue();
-            Display.ItemDisplay arrow = ARROWS.get(viewerId);
-            if (viewer == null || target == null || viewer.isRemoved() || target.isRemoved()
-                    || viewer.level() != target.level()) {
-                if (arrow != null) { arrow.discard(); ARROWS.remove(viewerId); }
-                continue;
-            }
-            if (arrow == null || arrow.isRemoved()) {
-                arrow = spawn((ServerLevel) viewer.level(),
-                        new Vec3(target.getX(), target.getY() + 2.5, target.getZ()),
-                        modelPaper("track_arrow"));
-                ARROWS.put(viewerId, arrow);
-            }
-            double bob = Math.sin(now / 200.0) * 0.12;
-            arrow.teleportTo(target.getX(), target.getY() + target.getBbHeight() + 0.6 + bob,
-                    target.getZ());
-            spin(arrow, (float) (now / 400.0), 1.0f);
-        }
-    }
-
-    /** 从实体取服务端世界（简单封装，避免重复 cast） */
-    private static ServerLevel levelOf(Entity e) {
-        return e.level() instanceof ServerLevel sl ? sl : null;
-    }
-
-    public static void setServer(net.minecraft.server.MinecraftServer server) {
-        SERVER = server;
-    }
-
-    public static void clearServer() {
-        SERVER = null;
-    }
-
-    public static net.minecraft.server.MinecraftServer server() {
-        return SERVER;
-    }
-
-    private static ServerPlayer viewerOf(UUID id) {
-        return SERVER == null ? null : SERVER.getPlayerList().getPlayer(id);
+        particle((ServerLevel) p.level(), new DustParticleOptions(GOLD, 1.2f), point, 1, 0);
     }
 
     public static void cleanup() {
-        for (StripFlight f : FLIGHTS) for (Display.ItemDisplay d : f.strips) d.discard();
-        for (Orbit o : ORBITS) for (Display.ItemDisplay d : o.rings) d.discard();
-        for (Homing h : HOMINGS) h.display.discard();
-        for (Display.ItemDisplay d : ARROWS.values()) d.discard();
         for (StunVisual v : STUN_VISUALS.values()) v.bar.removeAllPlayers();
-        FLIGHTS.clear(); ORBITS.clear(); HOMINGS.clear();
-        ARROWS.clear(); ARROW_TARGETS.clear(); STUN_VISUALS.clear();
+        BEAMS.clear(); SPHERES.clear(); ARROW_TARGETS.clear(); STUN_VISUALS.clear();
     }
 }

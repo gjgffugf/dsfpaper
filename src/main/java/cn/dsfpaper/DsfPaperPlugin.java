@@ -26,6 +26,7 @@ public final class DsfPaperPlugin extends JavaPlugin {
     private double range;
     private double stripSpeed;
     private double stunSeconds;
+    private double trackStunSeconds;
     private int stunCooldown;
     private int trackCooldown;
     private double burstRadius;
@@ -37,8 +38,9 @@ public final class DsfPaperPlugin extends JavaPlugin {
         range = getConfig().getDouble("range", 150.0);
         stripSpeed = getConfig().getDouble("strip-speed", 30.0);
         stunSeconds = getConfig().getDouble("stun-seconds", 7.0);
+        trackStunSeconds = getConfig().getDouble("track-stun-seconds", 10.0);
         stunCooldown = getConfig().getInt("stun-cooldown-seconds", 10);
-        trackCooldown = getConfig().getInt("track-cooldown-seconds", 14);
+        trackCooldown = getConfig().getInt("track-cooldown-seconds", 15);
         burstRadius = getConfig().getDouble("burst-radius", 35.0);
 
         items = new TalismanItems(this);
@@ -55,6 +57,10 @@ public final class DsfPaperPlugin extends JavaPlugin {
         getServer().getMessenger().registerIncomingPluginChannel(
                 this, "dsfpaper:track",
                 (channel, player, message) -> tracking.toggle(player));
+        // 客户端 mod 长按 2 秒后发此信号，避免联机时只靠挥手包近似
+        getServer().getMessenger().registerIncomingPluginChannel(
+                this, "dsfpaper:burst",
+                (channel, player, message) -> stun.clientBurst(player));
 
         visuals.start();
         stun.start();
@@ -77,6 +83,7 @@ public final class DsfPaperPlugin extends JavaPlugin {
     public double range() { return range; }
     public double stripSpeed() { return stripSpeed; }
     public double stunSeconds() { return stunSeconds; }
+    public double trackStunSeconds() { return trackStunSeconds; }
     public int stunCooldown() { return stunCooldown; }
     public int trackCooldown() { return trackCooldown; }
     public double burstRadius() { return burstRadius; }
@@ -107,12 +114,17 @@ public final class DsfPaperPlugin extends JavaPlugin {
         for (LivingEntity target : shooter.getWorld().getLivingEntities()) {
             if (target.equals(shooter)) continue;
             if (target instanceof Player tp && !tp.isOnline()) continue;
+            // 只对生物放大判定箱约两倍（容错，不增加有效距离）
             Vector delta = target.getEyeLocation().toVector().subtract(eye.toVector());
             double dist = delta.length();
             if (dist > maxDistance || dist < 0.001) continue;
             double dot = dir.dot(delta.clone().normalize());
-            if (dot < 0.98) continue;
-            if (target.getBoundingBox().rayTrace(eye.toVector(), dir, maxDistance) == null) continue;
+            if (dot < 0.90) continue;
+            org.bukkit.util.BoundingBox box = target.getBoundingBox().clone();
+            if (!(target instanceof Player)) {
+                box.expand(box.getWidthX() * 0.5, box.getHeight() * 0.5, box.getWidthZ() * 0.5);
+            }
+            if (box.rayTrace(eye.toVector(), dir, maxDistance) == null) continue;
             if (requireSight && blockedBefore(eye, dir, dist, maxDistance)) continue;
             double angle = Math.acos(Math.min(1.0, Math.max(-1.0, dot)));
             if (angle < bestAngle) { bestAngle = angle; best = target; }

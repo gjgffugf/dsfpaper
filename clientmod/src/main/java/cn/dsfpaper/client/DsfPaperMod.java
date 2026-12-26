@@ -47,13 +47,17 @@ public final class DsfPaperMod implements ModInitializer {
 
     private static final Logger LOG = LogUtils.getLogger();
     private static final long STUN_MS = 7000L;
+    private static final long TRACK_STUN_MS = 10000L;
+    private static final long STUN_CD_MS = 10000L;
+    private static final long TRACK_CD_MS = 15000L;
     private static final double RANGE = 150.0;
     private static final double BURST_RADIUS = 35.0;
 
     private static final Map<UUID, Mob> FROZEN_MOBS = new HashMap<>();
     private static final Map<UUID, PlayerStun> PLAYER_STUNS = new HashMap<>();
     private static final Map<UUID, Long> FROZEN_UNTIL = new HashMap<>();
-    private static final Map<UUID, Long> COOLDOWN = new HashMap<>();
+    private static final Map<UUID, Long> STUN_CD = new HashMap<>();
+    private static final Map<UUID, Long> TRACK_CD = new HashMap<>();
     private static final Set<UUID> TRACKING = new HashSet<>();
 
     private static final class PlayerStun {
@@ -82,7 +86,8 @@ public final class DsfPaperMod implements ModInitializer {
             FROZEN_MOBS.clear();
             FROZEN_UNTIL.clear();
             PLAYER_STUNS.clear();
-            COOLDOWN.clear();
+            STUN_CD.clear();
+            TRACK_CD.clear();
             TRACKING.clear();
         });
 
@@ -127,31 +132,35 @@ public final class DsfPaperMod implements ModInitializer {
         if (isPlayerStunned(p)) return;
 
         long now = System.currentTimeMillis();
-        Long cd = COOLDOWN.get(p.getUUID());
-        int seconds = stun ? 10 : 14;
+        Map<UUID, Long> cdMap = stun ? STUN_CD : TRACK_CD;
+        int seconds = stun ? 10 : 15;
+        Long cd = cdMap.get(p.getUUID());
         if (cd != null && now < cd) {
             p.displayClientMessage(Component.literal(
-                    "§7符咒冷却 " + String.format("%.1fs", (cd - now) / 1000.0)), true);
+                    "§7" + (stun ? "符咒" : "追踪符咒") + "冷却 "
+                            + String.format("%.1fs", (cd - now) / 1000.0)), true);
             return;
         }
 
         stack.shrink(1); // 无论命中与否都消耗 1 张
-        COOLDOWN.put(p.getUUID(), now + seconds * 1000L);
-        p.getCooldowns().addCooldown(new ItemStack(Items.ENDER_PEARL), seconds * 20); // 末影珍珠读条
+        cdMap.put(p.getUUID(), now + seconds * 1000L);
+        // 两套读条用不同物品，互不干扰
+        p.getCooldowns().addCooldown(
+                new ItemStack(stun ? Items.ENDER_PEARL : Items.ENDER_EYE), seconds * 20);
 
         if (stun) {
             LivingEntity target = findAimedLiving(p, RANGE, true);
             Vec3 end = target != null ? target.getEyePosition() : rayEnd(p, 30.0);
             final LivingEntity t = target;
             DsfPaperVisuals.launchStrips(p, end, () -> {
-                if (t != null && !t.isRemoved()) apply(t, p);
+                if (t != null && !t.isRemoved()) apply(t, p, STUN_MS);
             });
         } else {
             LivingEntity target = TRACKING.contains(p.getUUID()) ? findScreenTarget(p) : null;
             Vec3 fallback = rayEnd(p, RANGE);
             final LivingEntity t = target;
             DsfPaperVisuals.launchHoming(p, t, fallback, () -> {
-                if (t != null && !t.isRemoved()) apply(t, p);
+                if (t != null && !t.isRemoved()) apply(t, p, TRACK_STUN_MS);
             });
             if (t != null) {
                 p.displayClientMessage(Component.literal("§6符咒已发射，自动追踪 §e" + t.getName().getString()), false);
@@ -159,35 +168,51 @@ public final class DsfPaperMod implements ModInitializer {
         }
     }
 
-    /** 命中：玩家锁位置/交互/指令（仅视角与聊天可用），生物直接冻结 AI */
-    private static void apply(LivingEntity target, ServerPlayer caster) {
+    /** 命中：玩家锁位置/交互/指令（仅视角与聊天可用），生物直接冻结 AI；两种符咒命中定时叠加 */
+    private static void apply(LivingEntity target, ServerPlayer caster, long ms) {
         UUID id = target.getUUID();
-        if (FROZEN_MOBS.containsKey(id) || PLAYER_STUNS.containsKey(id)) return;
+        PlayerStun st = PLAYER_STUNS.get(id);
+        if (st != null) {
+            st.until += ms;
+            DsfPaperVisuals.attachPlayerStun(st.player, st.until, ms / 1000.0);
+            DsfPaperVisuals.startSphere(st.player, (int) ((st.until - System.currentTimeMillis()) / 50));
+            st.player.displayClientMessage(Component.literal(
+                    "§6定身时长叠加 +" + (ms / 1000) + "s"), false);
+            return;
+        }
+        Mob old = FROZEN_MOBS.get(id);
+        if (old != null) {
+            Long until = FROZEN_UNTIL.get(id);
+            long base = until == null ? System.currentTimeMillis() : until;
+            FROZEN_UNTIL.put(id, base + ms);
+            DsfPaperVisuals.startSphere(old, (int) ((base + ms - System.currentTimeMillis()) / 50));
+            return;
+        }
         if (target instanceof ServerPlayer sp) {
-            PlayerStun st = new PlayerStun();
+            st = new PlayerStun();
             st.player = sp;
             st.lock = sp.position();
-            st.until = System.currentTimeMillis() + STUN_MS;
+            st.until = System.currentTimeMillis() + ms;
             PLAYER_STUNS.put(id, st);
             sp.setNoGravity(true); // 可停在半空
             sp.setDeltaMovement(Vec3.ZERO);
-            DsfPaperVisuals.attachPlayerStun(sp, st.until);
-            DsfPaperVisuals.startOrbit(sp, (int) (STUN_MS / 50));
+            DsfPaperVisuals.attachPlayerStun(sp, st.until, ms / 1000.0);
+            DsfPaperVisuals.startSphere(sp, (int) (ms / 50));
             sp.displayClientMessage(Component.literal("§6你被定身符咒锁住了！只能转动视角，可以聊天。"), false);
         } else if (target instanceof Mob mob) {
-            freeze(mob);
+            freeze(mob, ms);
         }
     }
 
     /** 冻结一个生物（全部 Mob 类型）：AI 关闭即不移动、不攻击、不寻路 */
-    private static void freeze(Mob mob) {
+    private static void freeze(Mob mob, long ms) {
         UUID id = mob.getUUID();
         if (FROZEN_MOBS.containsKey(id)) return;
         mob.setNoAi(true);
         mob.setDeltaMovement(Vec3.ZERO);
         FROZEN_MOBS.put(id, mob);
-        FROZEN_UNTIL.put(id, System.currentTimeMillis() + STUN_MS);
-        DsfPaperVisuals.startOrbit(mob, (int) (STUN_MS / 50));
+        FROZEN_UNTIL.put(id, System.currentTimeMillis() + ms);
+        DsfPaperVisuals.startSphere(mob, (int) (ms / 50));
     }
 
     private static void tick() {
@@ -199,7 +224,7 @@ public final class DsfPaperMod implements ModInitializer {
             if (now >= FROZEN_UNTIL.getOrDefault(e.getKey(), 0L) || mob.isRemoved() || !mob.isAlive()) {
                 if (!mob.isRemoved()) mob.setNoAi(false);
                 FROZEN_UNTIL.remove(e.getKey());
-                DsfPaperVisuals.stopOrbit(mob);
+                DsfPaperVisuals.stopSphere(mob);
                 it.remove();
                 continue;
             }
@@ -212,7 +237,7 @@ public final class DsfPaperMod implements ModInitializer {
             if (st.player.isRemoved() || now >= st.until) {
                 st.player.setNoGravity(false);
                 DsfPaperVisuals.detachPlayerStun(st.player);
-                DsfPaperVisuals.stopOrbit(st.player);
+                DsfPaperVisuals.stopSphere(st.player);
                 st.player.displayClientMessage(Component.literal("§7定身结束"), false);
                 pit.remove();
                 continue;
@@ -237,12 +262,14 @@ public final class DsfPaperMod implements ModInitializer {
             if (tracking) DsfPaperVisuals.setArrowTarget(p, target);
 
             ItemStack hand = p.getMainHandItem();
-            boolean holding = hand.getItem() == DsfPaperItems.STUN
-                    || hand.getItem() == DsfPaperItems.TRACK;
-            Long cd = COOLDOWN.get(p.getUUID());
-            if (holding && cd != null && now < cd) {
+            boolean stunHand = hand.getItem() == DsfPaperItems.STUN;
+            boolean trackHand = hand.getItem() == DsfPaperItems.TRACK;
+            Long cd = stunHand ? STUN_CD.get(p.getUUID())
+                    : trackHand ? TRACK_CD.get(p.getUUID()) : null;
+            if ((stunHand || trackHand) && cd != null && now < cd) {
                 p.displayClientMessage(Component.literal(
-                        "§7符咒冷却 " + String.format("%.1fs", (cd - now) / 1000.0)), true);
+                        "§7" + (stunHand ? "符咒" : "追踪符咒") + "冷却 "
+                                + String.format("%.1fs", (cd - now) / 1000.0)), true);
             } else if (tracking) {
                 p.displayClientMessage(Component.literal(target == null
                         ? "§6追踪指标 §e开启 §7· 屏幕内无可见目标"
@@ -269,15 +296,17 @@ public final class DsfPaperMod implements ModInitializer {
         if (amount < 60 || isPlayerStunned(p)) return;
 
         long now = System.currentTimeMillis();
-        Long cd = COOLDOWN.get(p.getUUID());
+        Long cd = STUN_CD.get(p.getUUID());
         if (cd != null && now < cd) {
             p.displayClientMessage(Component.literal(
                     "§7符咒冷却 " + String.format("%.1fs", (cd - now) / 1000.0)), true);
             return;
         }
         stack.setCount(0); // 直接使用一整组
-        COOLDOWN.put(p.getUUID(), now + 10_000L);
+        STUN_CD.put(p.getUUID(), now + STUN_CD_MS);
         p.getCooldowns().addCooldown(new ItemStack(Items.ENDER_PEARL), 200);
+        DsfPaperVisuals.playCast(p);
+        DsfPaperVisuals.playHit((ServerLevel) p.level(), p.position());
 
         Vec3 c = p.position();
         double r = BURST_RADIUS;
@@ -290,7 +319,7 @@ public final class DsfPaperMod implements ModInitializer {
         int n = 0;
         for (Mob m : list) {
             if (n >= limit) break;
-            apply(m, p);
+            apply(m, p, STUN_MS);
             n++;
         }
         p.displayClientMessage(Component.literal(
@@ -302,38 +331,24 @@ public final class DsfPaperMod implements ModInitializer {
         return FROZEN_MOBS.containsKey(e.getUUID()) || PLAYER_STUNS.containsKey(e.getUUID());
     }
 
-    /** 屏幕内、无遮挡、离准星最近（夹角最小）的目标：优先玩家，单人时回退到生物 */
+    /** 准心附近（视锥内、无方块遮挡）的玩家或生物中，优先选离玩家最近的 */
     private static LivingEntity findScreenTarget(ServerPlayer viewer) {
         Vec3 eye = viewer.getEyePosition();
         Vec3 dir = viewer.getViewVector(1.0f).normalize();
-        net.minecraft.server.MinecraftServer server = DsfPaperVisuals.server();
-        if (server == null) return null;
-        LivingEntity best = null;
-        double bestDot = 0.6;
-        for (ServerPlayer t : server.getPlayerList().getPlayers()) {
-            double s = screenScore(viewer, eye, dir, t);
-            if (s > bestDot) { bestDot = s; best = t; }
-        }
-        if (best != null) return best;
         double r = RANGE;
+        LivingEntity best = null;
+        double bestDist = Double.MAX_VALUE;
         for (LivingEntity t : viewer.level().getEntitiesOfClass(LivingEntity.class,
                 new AABB(eye.x - r, eye.y - r, eye.z - r, eye.x + r, eye.y + r, eye.z + r))) {
-            double s = screenScore(viewer, eye, dir, t);
-            if (s > bestDot) { bestDot = s; best = t; }
+            if (t == viewer || t.isRemoved()) continue;
+            Vec3 delta = t.getEyePosition().subtract(eye);
+            double dist = delta.length();
+            if (dist > RANGE || dist < 0.001) continue;
+            if (dir.dot(delta.normalize()) < 0.80) continue; // 准心附近视锥
+            if (blockedBefore(viewer, eye, t.getEyePosition(), dist)) continue;
+            if (dist < bestDist) { bestDist = dist; best = t; }
         }
         return best;
-    }
-
-    /** 返回视线方向点积作为「离准星多近」得分，-1 表示不合格 */
-    private static double screenScore(ServerPlayer viewer, Vec3 eye, Vec3 dir, LivingEntity t) {
-        if (t == viewer || t.isRemoved() || t.level() != viewer.level()) return -1;
-        Vec3 delta = t.getEyePosition().subtract(eye);
-        double dist = delta.length();
-        if (dist > RANGE || dist < 0.001) return -1;
-        double dot = dir.dot(delta.normalize());
-        if (dot <= 0.6) return -1;
-        if (blockedBefore(viewer, eye, t.getEyePosition(), dist)) return -1;
-        return dot;
     }
 
     /** 找出准星对准的任意生物（含玩家），要求无方块遮挡 */
@@ -351,8 +366,13 @@ public final class DsfPaperMod implements ModInitializer {
             double dist = delta.length();
             if (dist > maxDistance || dist < 0.001) continue;
             double dot = dir.dot(delta.normalize());
-            if (dot < 0.98) continue;
-            if (target.getBoundingBox().clip(eye, reach).isEmpty()) continue;
+            if (dot < 0.90) continue; // 放大容错
+            AABB box = target.getBoundingBox();
+            if (!(target instanceof net.minecraft.server.level.ServerPlayer)) {
+                // 生物判定箱放大两倍（容错，不增加有效距离）
+                box = box.inflate(box.getXsize() * 0.5, box.getYsize() * 0.5, box.getZsize() * 0.5);
+            }
+            if (box.clip(eye, reach).isEmpty()) continue;
             if (requireSight && blockedBefore(shooter, eye, target.getEyePosition(), dist)) continue;
             double angle = Math.acos(Math.min(1.0, Math.max(-1.0, dot)));
             if (angle < bestAngle) { bestAngle = angle; best = target; }

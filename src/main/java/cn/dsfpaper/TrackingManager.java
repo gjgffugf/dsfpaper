@@ -5,6 +5,7 @@ import net.kyori.adventure.text.format.NamedTextColor;
 import org.bukkit.Bukkit;
 import org.bukkit.Location;
 import org.bukkit.Material;
+import org.bukkit.entity.LivingEntity;
 import org.bukkit.entity.Player;
 import org.bukkit.event.EventHandler;
 import org.bukkit.event.EventPriority;
@@ -15,9 +16,9 @@ import org.bukkit.inventory.ItemStack;
 import org.bukkit.scheduler.BukkitRunnable;
 import org.bukkit.util.Vector;
 
-import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Map;
+import java.util.HashMap;
 import java.util.Set;
 import java.util.UUID;
 
@@ -26,6 +27,7 @@ public final class TrackingManager implements Listener {
     private final DsfPaperPlugin plugin;
     private final Set<UUID> enabled = new HashSet<>();
     private final Map<UUID, UUID> current = new HashMap<>();
+    /** 只管追踪符咒自己的冷却，与普通符咒互不干扰 */
     private final Map<UUID, Long> cooldown = new HashMap<>();
 
     TrackingManager(DsfPaperPlugin plugin) { this.plugin = plugin; }
@@ -44,20 +46,22 @@ public final class TrackingManager implements Listener {
             p.sendMessage("§7追踪指标已关闭");
         } else {
             enabled.add(p.getUniqueId());
-            p.sendMessage("§6追踪指标已开启：屏幕内玩家头顶显示向下箭头，左键发射自动追踪符咒");
+            p.sendMessage("§6追踪指标已开启：准星附近最近的生物头顶显示向下箭头，左键发射自动追踪符咒");
         }
     }
 
-    public Player currentTarget(Player p) {
+    public LivingEntity currentTarget(Player p) {
         UUID id = current.get(p.getUniqueId());
-        return id == null ? null : Bukkit.getPlayer(id);
+        if (id == null) return null;
+        org.bukkit.entity.Entity e = Bukkit.getEntity(id);
+        return e instanceof LivingEntity le ? le : null;
     }
 
     private void tick() {
         for (UUID id : new HashSet<>(enabled)) {
             Player p = Bukkit.getPlayer(id);
             if (p == null || !p.isOnline()) { enabled.remove(id); continue; }
-            Player best = findScreenTarget(p);
+            LivingEntity best = findScreenTarget(p);
             if (best == null) {
                 current.remove(id);
                 plugin.visuals().setArrowTarget(p, null);
@@ -68,27 +72,28 @@ public final class TrackingManager implements Listener {
         }
     }
 
-    /** 屏幕内、无方块遮挡、离准星最近（角度最小）的玩家 */
-    private Player findScreenTarget(Player viewer) {
+    /**
+     * 准心附近（视锥内、无方块遮挡）的玩家或生物中，优先选离玩家最近的。
+     * 箭头放大 3 倍 + 金色光柱，远处也看得清。
+     */
+    private LivingEntity findScreenTarget(Player viewer) {
         Location eye = viewer.getEyeLocation();
         Vector dir = eye.getDirection().normalize();
-        Player best = null;
-        double bestDot = 0.6; // 约 53° 视锥内
-        for (Player t : viewer.getWorld().getPlayers()) {
-            if (t.equals(viewer) || !t.isOnline()) continue;
+        LivingEntity best = null;
+        double bestDist = Double.MAX_VALUE;
+        for (LivingEntity t : viewer.getWorld().getLivingEntities()) {
+            if (t.equals(viewer) || !t.isValid()) continue;
             Vector delta = t.getEyeLocation().toVector().subtract(eye.toVector());
             double dist = delta.length();
             if (dist > plugin.range() || dist < 0.001) continue;
-            double dot = dir.dot(delta.clone().normalize());
-            if (dot <= bestDot) continue;
+            if (dir.dot(delta.clone().normalize()) < 0.80) continue; // 准心附近视锥
             if (plugin.blockedBefore(eye, dir, dist, plugin.range())) continue;
-            bestDot = dot;
-            best = t;
+            if (dist < bestDist) { bestDist = dist; best = t; }
         }
         return best;
     }
 
-    /** 追踪符咒左键：必消耗一张，发射自动追踪符咒，冷却 14 秒 */
+    /** 追踪符咒左键：必消耗一张，发射自动追踪符咒，独立冷却 15 秒 */
     @EventHandler(priority = EventPriority.HIGH)
     public void onUse(PlayerInteractEvent e) {
         if (e.getAction() != Action.LEFT_CLICK_AIR && e.getAction() != Action.LEFT_CLICK_BLOCK) return;
@@ -108,11 +113,12 @@ public final class TrackingManager implements Listener {
 
         DsfPaperPlugin.consumeOne(p, item);
         cooldown.put(p.getUniqueId(), now + plugin.trackCooldown() * 1000L);
-        p.setCooldown(Material.ENDER_PEARL, plugin.trackCooldown() * 20);
+        // 用末影之眼读条，避免覆盖普通符咒的末影珍珠读条（两套冷却互不干扰）
+        p.setCooldown(Material.ENDER_EYE, plugin.trackCooldown() * 20);
 
-        Player target = currentTarget(p);
+        LivingEntity target = currentTarget(p);
         plugin.visuals().launchHoming(p, target, () -> {
-            if (target != null && target.isOnline()) plugin.stun().apply(target, p);
+            if (target != null && target.isValid()) plugin.stun().apply(target, p, plugin.trackStunSeconds());
         });
         if (target != null) p.sendMessage("§6符咒已发射，自动追踪 §e" + target.getName());
     }
