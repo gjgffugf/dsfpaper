@@ -57,6 +57,10 @@ public final class DsfPaperPlugin extends JavaPlugin {
         getServer().getMessenger().registerIncomingPluginChannel(
                 this, "dsfpaper:track",
                 (channel, player, message) -> tracking.toggle(player));
+        // 客户端 mod 左键短按发此信号：60+ 堆叠也能单发（联机精确触发）
+        getServer().getMessenger().registerIncomingPluginChannel(
+                this, "dsfpaper:fire",
+                (channel, player, message) -> stun.clientFire(player));
         // 客户端 mod 长按 2 秒后发此信号，避免联机时只靠挥手包近似
         getServer().getMessenger().registerIncomingPluginChannel(
                 this, "dsfpaper:burst",

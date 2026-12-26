@@ -76,14 +76,21 @@ public final class DsfPaperClient implements ClientModInitializer {
 
         if (stun && hand.getCount() >= 60) {
             if (down) {
-                if (burstSent) return;
-                if (++holdTicks >= 40) {
+                if (!burstSent && ++holdTicks >= 40) {
                     burstSent = true;
                     if (sendable(client, DsfPaperPayloads.Burst.TYPE)) {
                         safeSend(new DsfPaperPayloads.Burst());
                     }
                 }
-            } else { holdTicks = 0; burstSent = false; }
+            } else {
+                // 短按松开：60+ 堆叠同样左键单发，只消耗 1 张
+                if (prevAttack && holdTicks > 0 && holdTicks < 40
+                        && sendable(client, DsfPaperPayloads.Fire.TYPE)) {
+                    safeSend(new DsfPaperPayloads.Fire());
+                }
+                holdTicks = 0;
+                burstSent = false;
+            }
             prevAttack = down;
             return;
         }

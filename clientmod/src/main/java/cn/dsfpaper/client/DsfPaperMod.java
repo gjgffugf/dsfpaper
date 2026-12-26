@@ -128,8 +128,7 @@ public final class DsfPaperMod implements ModInitializer {
         boolean stun = stack.getItem() == DsfPaperItems.STUN;
         boolean track = stack.getItem() == DsfPaperItems.TRACK;
         if (!stun && !track) return;
-        if (stun && stack.getCount() >= 60) return; // 60+ 交给长按大招
-        if (isPlayerStunned(p)) return;
+        if (isPlayerStunned(p)) return; // 60+ 短按同样可单发，长按才走大招
 
         long now = System.currentTimeMillis();
         Map<UUID, Long> cdMap = stun ? STUN_CD : TRACK_CD;
@@ -301,12 +300,7 @@ public final class DsfPaperMod implements ModInitializer {
         if (amount < 60 || isPlayerStunned(p)) return;
 
         long now = System.currentTimeMillis();
-        Long cd = STUN_CD.get(p.getUUID());
-        if (cd != null && now < cd) {
-            p.displayClientMessage(Component.literal(
-                    "§7符咒冷却 " + String.format("%.1fs", (cd - now) / 1000.0)), true);
-            return;
-        }
+        // 大招与短按单发并存：不被单发冷却拦住
         stack.setCount(0); // 直接使用一整组
         STUN_CD.put(p.getUUID(), now + STUN_CD_MS);
         p.getCooldowns().addCooldown(new ItemStack(Items.ENDER_PEARL), 200);

@@ -266,7 +266,7 @@ public final class StunManager implements Listener {
     @EventHandler public void onSprint(PlayerToggleSprintEvent e) { cancelIf(e.getPlayer(), e); }
     @EventHandler public void onHeld(PlayerItemHeldEvent e) { cancelIf(e.getPlayer(), e); }
 
-    /** 普通符咒左键：必消耗一张，命中与否都进入冷却；60-64 叠则改为长按大招 */
+    /** 普通符咒左键：短按单发（60+ 堆叠同样可用），60+ 持续按住 2 秒则另触发大招 */
     @EventHandler(priority = EventPriority.HIGH)
     public void onUse(PlayerInteractEvent e) {
         if (e.getAction() != Action.LEFT_CLICK_AIR && e.getAction() != Action.LEFT_CLICK_BLOCK) return;
@@ -277,21 +277,23 @@ public final class StunManager implements Listener {
         if (isStunned(p)) return;
 
         long now = System.currentTimeMillis();
-        Long cd = cooldown.get(p.getUniqueId());
-        if (cd != null && now < cd) {
-            p.sendActionBar(Component.text(
-                    "符咒冷却 " + String.format("%.1fs", (cd - now) / 1000.0))
-                    .color(NamedTextColor.GRAY));
-            return;
-        }
-
         int amount = item.getAmount();
         if (amount >= 60) {
-            // 长按 2 秒：连续左键挥手包作为心跳，达到时长即触发瞬时大范围定身
+            // 长按 2 秒：连续左键挥手包作为心跳；短按则延迟判定为单发
             Charge c = charges.get(p.getUniqueId());
             if (c == null || c.amount != amount || now - c.last > 900) {
                 c = new Charge(now, now, amount);
                 charges.put(p.getUniqueId(), c);
+                final Charge ref = c;
+                new BukkitRunnable() {
+                    @Override public void run() {
+                        Charge cur = charges.get(p.getUniqueId());
+                        if (cur != ref) return; // 已被大招 / mod 信号消费
+                        if (System.currentTimeMillis() - cur.last < 250) return; // 仍在按住
+                        charges.remove(p.getUniqueId());
+                        fireSingle(p); // 短按：60+ 也能左键单发
+                    }
+                }.runTaskLater(plugin, 6L);
             } else {
                 c.last = now;
             }
@@ -302,6 +304,21 @@ public final class StunManager implements Listener {
             return;
         }
         charges.remove(p.getUniqueId());
+        fireSingle(p);
+    }
+
+    /** 单发：任意堆叠数都可用，只消耗 1 张，进入 10 秒冷却 */
+    private void fireSingle(Player p) {
+        long now = System.currentTimeMillis();
+        Long cd = cooldown.get(p.getUniqueId());
+        if (cd != null && now < cd) {
+            p.sendActionBar(Component.text(
+                    "符咒冷却 " + String.format("%.1fs", (cd - now) / 1000.0))
+                    .color(NamedTextColor.GRAY));
+            return;
+        }
+        ItemStack item = p.getInventory().getItemInMainHand();
+        if (!plugin.items().isStun(item) || item.getAmount() <= 0) return;
 
         DsfPaperPlugin.consumeOne(p, item);
         cooldown.put(p.getUniqueId(), now + plugin.stunCooldown() * 1000L);
@@ -318,8 +335,7 @@ public final class StunManager implements Listener {
     /** 瞬时大范围定身：半径 35 格，60-63 按堆叠数量定住，64 全定；消耗整组 */
     private void burst(Player p, int amount) {
         long now = System.currentTimeMillis();
-        Long cd = cooldown.get(p.getUniqueId());
-        if (cd != null && now < cd) return;
+        // 大招与单发并存：即使刚短按过单发进入冷却，长按满 2 秒仍可放大招
         DsfPaperPlugin.consumeStack(p);
         cooldown.put(p.getUniqueId(), now + plugin.stunCooldown() * 1000L);
         p.setCooldown(Material.ENDER_PEARL, plugin.stunCooldown() * 20);
@@ -345,6 +361,13 @@ public final class StunManager implements Listener {
         }
         p.sendMessage("§6大范围定身：半径 " + (int) r + " 格内定住 " + n + " 个生物（消耗一整组）");
         p.sendActionBar(Component.text("定 × " + n).color(NamedTextColor.GOLD));
+    }
+
+    /** 客户端 mod 左键短按发来的单发信号（60+ 堆叠也能单发） */
+    void clientFire(Player p) {
+        if (isStunned(p)) return;
+        charges.remove(p.getUniqueId()); // 取消短按延迟判定与蓄力，避免重复触发
+        fireSingle(p);
     }
 
     /** 客户端 mod 长按 2 秒后发来的大招信号（联机精确触发，不依赖挥手包近似） */
