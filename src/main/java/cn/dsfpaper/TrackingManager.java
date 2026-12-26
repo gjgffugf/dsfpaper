@@ -73,22 +73,28 @@ public final class TrackingManager implements Listener {
     }
 
     /**
-     * 准心附近（视锥内、无方块遮挡）的玩家或生物中，优先选离玩家最近的。
-     * 箭头放大 3 倍 + 金色光柱，远处也看得清。
+     * 准心附近（视锥内、无方块遮挡）的玩家或生物，按「离准星夹角」优先、距离轻微加权。
+     * 准心移到别的动物上时指示器会立即跟着换目标，不会锁死在最近的目标上。
      */
     private LivingEntity findScreenTarget(Player viewer) {
         Location eye = viewer.getEyeLocation();
         Vector dir = eye.getDirection().normalize();
         LivingEntity best = null;
-        double bestDist = Double.MAX_VALUE;
+        double bestScore = -Double.MAX_VALUE;
         for (LivingEntity t : viewer.getWorld().getLivingEntities()) {
             if (t.equals(viewer) || !t.isValid()) continue;
             Vector delta = t.getEyeLocation().toVector().subtract(eye.toVector());
             double dist = delta.length();
             if (dist > plugin.range() || dist < 0.001) continue;
-            if (dir.dot(delta.clone().normalize()) < 0.80) continue; // 准心附近视锥
-            if (plugin.blockedBefore(eye, dir, dist, plugin.range())) continue;
-            if (dist < bestDist) { bestDist = dist; best = t; }
+            Vector toTarget = delta.clone().normalize();
+            double dot = dir.dot(toTarget);
+            if (dot < 0.80) continue; // 准心附近视锥
+            // 按到目标的实际方向做遮挡判定，避免准星方向被地形误判
+            org.bukkit.util.RayTraceResult hit = eye.getWorld().rayTraceBlocks(
+                    eye, toTarget, dist, org.bukkit.FluidCollisionMode.NEVER, true);
+            if (hit != null && hit.getHitPosition().distance(eye.toVector()) < dist - 0.8) continue;
+            double score = dot - dist * 0.0015;
+            if (score > bestScore) { bestScore = score; best = t; }
         }
         return best;
     }
@@ -118,7 +124,7 @@ public final class TrackingManager implements Listener {
 
         LivingEntity target = currentTarget(p);
         plugin.visuals().launchHoming(p, target, () -> {
-            if (target != null && target.isValid()) plugin.stun().apply(target, p, plugin.trackStunSeconds());
+            if (target != null && target.isValid()) plugin.stun().applyHit(target, p, plugin.trackStunSeconds());
         });
         if (target != null) p.sendMessage("§6符咒已发射，自动追踪 §e" + target.getName());
     }

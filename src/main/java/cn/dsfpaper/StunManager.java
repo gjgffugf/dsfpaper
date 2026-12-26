@@ -88,6 +88,21 @@ public final class StunManager implements Listener {
         apply(target, caster, seconds, true);
     }
 
+    /** 符咒命中：本体 + 2 格内其它生物一并被定（不递归连锁） */
+    public void applyHit(LivingEntity target, Player caster, double seconds) {
+        chainStun(target, caster, seconds);
+        apply(target, caster, seconds, true);
+    }
+
+    private void chainStun(LivingEntity center, Player caster, double seconds) {
+        Location loc = center.getLocation();
+        for (org.bukkit.entity.Entity e : center.getNearbyEntities(2, 2, 2)) {
+            if (!(e instanceof LivingEntity le) || e.equals(center)) continue;
+            if (e.getLocation().distance(loc) > 2.0) continue;
+            apply(le, caster, seconds, false);
+        }
+    }
+
     public void apply(LivingEntity target, Player caster, double seconds, boolean sound) {
         UUID id = target.getUniqueId();
         State s = states.get(id);
@@ -97,6 +112,7 @@ public final class StunManager implements Listener {
             s.totalSeconds += seconds;
             if (sound) plugin.visuals().playHit(target.getLocation());
             plugin.visuals().startSphere(target, (int) ((s.until - System.currentTimeMillis()) / 50));
+            plugin.visuals().updateTimer(target, s.until);
             if (target instanceof Player player) {
                 player.sendMessage("§6定身时长叠加 +" + String.format("%.0f", seconds) + "s");
             }
@@ -111,6 +127,7 @@ public final class StunManager implements Listener {
         states.put(id, s);
         if (sound) plugin.visuals().playHit(target.getLocation());
         plugin.visuals().startSphere(target, (int) (seconds * 20));
+        plugin.visuals().startTimer(target, s.until);
         if (target instanceof Player player) {
             s.bar = Bukkit.createBossBar("§6定", BarColor.YELLOW, BarStyle.SOLID);
             s.bar.addPlayer(player);
@@ -134,7 +151,7 @@ public final class StunManager implements Listener {
             }
             double left = (s.until - now) / 1000.0;
             if (s.target instanceof Player player) {
-                if (!player.isOnline()) { release(s); it.remove(); continue; }
+                if (!player.isOnline()) { release(s, true); it.remove(); continue; }
                 double progress = Math.max(0.0, Math.min(1.0, left / Math.max(0.1, s.totalSeconds)));
                 s.bar.setProgress(progress);
                 s.bar.setTitle("§6定 §e" + String.format("%.1f", left) + "s");
@@ -175,7 +192,9 @@ public final class StunManager implements Listener {
                 new Particle.DustOptions(Color.fromRGB(255, 200, 40), 1.2f));
     }
 
-    private void release(State s) {
+    private void release(State s) { release(s, true); }
+
+    private void release(State s, boolean doExplode) {
         if (s.bar != null) s.bar.removeAll();
         if (s.target instanceof Player player) {
             setGravity(player, true);
@@ -185,10 +204,32 @@ public final class StunManager implements Listener {
             setMobAi(s.target, true);
         }
         plugin.visuals().stopSphere(s.target);
+        plugin.visuals().stopTimer(s.target);
+        if (doExplode) explode(s.target);
+    }
+
+    /** 定身结束：半径 1 格爆开伤害，玩家 2 / 中立或普通动物 4 / 怪物 8 */
+    private void explode(LivingEntity center) {
+        Location l = center.getLocation();
+        plugin.visuals().playExplode(l);
+        damageByKind(center);
+        for (org.bukkit.entity.Entity e : center.getNearbyEntities(1, 1, 1)) {
+            if (!(e instanceof LivingEntity le)) continue;
+            if (e.getLocation().distance(l) > 1.0) continue;
+            damageByKind(le);
+        }
+    }
+
+    private void damageByKind(LivingEntity le) {
+        double dmg;
+        if (le instanceof Player) dmg = 2.0;
+        else if (le instanceof org.bukkit.entity.Monster) dmg = 8.0;
+        else dmg = 4.0;
+        le.damage(dmg);
     }
 
     void releaseAll() {
-        for (State s : states.values()) release(s);
+        for (State s : states.values()) release(s, false);
         states.clear();
     }
 
@@ -328,7 +369,7 @@ public final class StunManager implements Listener {
         Location dest = target != null ? target.getEyeLocation() : plugin.rayEnd(p,
                 Math.min(plugin.range(), plugin.stripSpeed())); // 未命中时飞 1 秒后散去
         plugin.visuals().launchStrips(p, dest, () -> {
-            if (target != null && target.isValid()) apply(target, p, plugin.stunSeconds());
+            if (target != null && target.isValid()) applyHit(target, p, plugin.stunSeconds());
         });
     }
 

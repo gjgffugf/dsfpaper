@@ -152,18 +152,34 @@ public final class DsfPaperMod implements ModInitializer {
             Vec3 end = target != null ? target.getEyePosition() : rayEnd(p, 30.0);
             final LivingEntity t = target;
             DsfPaperVisuals.launchStrips(p, end, () -> {
-                if (t != null && !t.isRemoved()) apply(t, p, STUN_MS);
+                if (t != null && !t.isRemoved()) applyHit(t, p, STUN_MS);
             });
         } else {
             LivingEntity target = TRACKING.contains(p.getUUID()) ? findScreenTarget(p) : null;
             Vec3 fallback = rayEnd(p, RANGE);
             final LivingEntity t = target;
             DsfPaperVisuals.launchHoming(p, t, fallback, () -> {
-                if (t != null && !t.isRemoved()) apply(t, p, TRACK_STUN_MS);
+                if (t != null && !t.isRemoved()) applyHit(t, p, TRACK_STUN_MS);
             });
             if (t != null) {
                 p.displayClientMessage(Component.literal("§6符咒已发射，自动追踪 §e" + t.getName().getString()), false);
             }
+        }
+    }
+
+    /** 符咒命中：本体 + 2 格内其它生物一并被定（不递归连锁） */
+    private static void applyHit(LivingEntity target, ServerPlayer caster, long ms) {
+        chainStun(target, caster, ms);
+        apply(target, caster, ms, true);
+    }
+
+    private static void chainStun(LivingEntity center, ServerPlayer caster, long ms) {
+        Vec3 c = center.position();
+        AABB box = new AABB(c.x - 2, c.y - 2, c.z - 2, c.x + 2, c.y + 2, c.z + 2);
+        for (LivingEntity le : center.level().getEntitiesOfClass(LivingEntity.class, box)) {
+            if (le == center) continue;
+            if (le.position().distanceTo(c) > 2.0) continue;
+            apply(le, caster, ms, false);
         }
     }
 
@@ -180,6 +196,7 @@ public final class DsfPaperMod implements ModInitializer {
             st.until += ms;
             DsfPaperVisuals.attachPlayerStun(st.player, st.until, ms / 1000.0);
             DsfPaperVisuals.startSphere(st.player, (int) ((st.until - System.currentTimeMillis()) / 50));
+            DsfPaperVisuals.updateTimer(st.player, st.until);
             st.player.displayClientMessage(Component.literal(
                     "§6定身时长叠加 +" + (ms / 1000) + "s"), false);
             return;
@@ -190,6 +207,7 @@ public final class DsfPaperMod implements ModInitializer {
             long base = until == null ? System.currentTimeMillis() : until;
             FROZEN_UNTIL.put(id, base + ms);
             DsfPaperVisuals.startSphere(old, (int) ((base + ms - System.currentTimeMillis()) / 50));
+            DsfPaperVisuals.updateTimer(old, base + ms);
             return;
         }
         if (target instanceof ServerPlayer sp) {
@@ -202,6 +220,7 @@ public final class DsfPaperMod implements ModInitializer {
             sp.setDeltaMovement(Vec3.ZERO);
             DsfPaperVisuals.attachPlayerStun(sp, st.until, ms / 1000.0);
             DsfPaperVisuals.startSphere(sp, (int) (ms / 50));
+            DsfPaperVisuals.startTimer(sp, st.until);
             sp.displayClientMessage(Component.literal("§6你被定身符咒锁住了！只能转动视角，可以聊天。"), false);
         } else if (target instanceof Mob mob) {
             freeze(mob, ms);
@@ -217,6 +236,7 @@ public final class DsfPaperMod implements ModInitializer {
         FROZEN_MOBS.put(id, mob);
         FROZEN_UNTIL.put(id, System.currentTimeMillis() + ms);
         DsfPaperVisuals.startSphere(mob, (int) (ms / 50));
+        DsfPaperVisuals.startTimer(mob, System.currentTimeMillis() + ms);
     }
 
     private static void tick() {
@@ -229,6 +249,8 @@ public final class DsfPaperMod implements ModInitializer {
                 if (!mob.isRemoved()) mob.setNoAi(false);
                 FROZEN_UNTIL.remove(e.getKey());
                 DsfPaperVisuals.stopSphere(mob);
+                DsfPaperVisuals.stopTimer(mob);
+                if (!mob.isRemoved() && mob.isAlive()) explode(mob);
                 it.remove();
                 continue;
             }
@@ -242,7 +264,9 @@ public final class DsfPaperMod implements ModInitializer {
                 st.player.setNoGravity(false);
                 DsfPaperVisuals.detachPlayerStun(st.player);
                 DsfPaperVisuals.stopSphere(st.player);
+                DsfPaperVisuals.stopTimer(st.player);
                 st.player.displayClientMessage(Component.literal("§7定身结束"), false);
+                if (!st.player.isRemoved()) explode(st.player);
                 pit.remove();
                 continue;
             }
@@ -251,8 +275,29 @@ public final class DsfPaperMod implements ModInitializer {
                 st.player.teleportTo(st.lock.x, st.lock.y, st.lock.z); // 只锁位置，保留视角
             }
         }
+        tickIndicators(now); // 先更新箭头目标，本 tick 立即生效
         DsfPaperVisuals.tick(now);
-        tickIndicators(now);
+    }
+
+    /** 定身结束：半径 1 格爆开伤害，玩家 2 / 中立或普通动物 4 / 怪物 8 */
+    private static void explode(LivingEntity center) {
+        ServerLevel level = (ServerLevel) center.level();
+        Vec3 c = center.position();
+        DsfPaperVisuals.playExplode(level, c);
+        damageByKind(center, level);
+        AABB box = new AABB(c.x - 1, c.y - 1, c.z - 1, c.x + 1, c.y + 1, c.z + 1);
+        for (LivingEntity le : level.getEntitiesOfClass(LivingEntity.class, box)) {
+            if (le == center || le.position().distanceTo(c) > 1.0) continue;
+            damageByKind(le, level);
+        }
+    }
+
+    private static void damageByKind(LivingEntity le, ServerLevel level) {
+        float dmg;
+        if (le instanceof ServerPlayer) dmg = 2.0f;
+        else if (le instanceof net.minecraft.world.entity.monster.Enemy) dmg = 8.0f;
+        else dmg = 4.0f;
+        le.hurtServer(level, level.damageSources().generic(), dmg);
     }
 
     /** 每 tick 刷新：追踪箭头指向 + 冷却读条提示 + 指标 HUD */
@@ -330,22 +375,24 @@ public final class DsfPaperMod implements ModInitializer {
         return FROZEN_MOBS.containsKey(e.getUUID()) || PLAYER_STUNS.containsKey(e.getUUID());
     }
 
-    /** 准心附近（视锥内、无方块遮挡）的玩家或生物中，优先选离玩家最近的 */
+    /** 准心附近（视锥内、无遮挡）按夹角优先、距离轻微加权；准心移到别的生物上立刻换目标 */
     private static LivingEntity findScreenTarget(ServerPlayer viewer) {
         Vec3 eye = viewer.getEyePosition();
         Vec3 dir = viewer.getViewVector(1.0f).normalize();
         double r = RANGE;
         LivingEntity best = null;
-        double bestDist = Double.MAX_VALUE;
+        double bestScore = -Double.MAX_VALUE;
         for (LivingEntity t : viewer.level().getEntitiesOfClass(LivingEntity.class,
                 new AABB(eye.x - r, eye.y - r, eye.z - r, eye.x + r, eye.y + r, eye.z + r))) {
             if (t == viewer || t.isRemoved()) continue;
             Vec3 delta = t.getEyePosition().subtract(eye);
             double dist = delta.length();
             if (dist > RANGE || dist < 0.001) continue;
-            if (dir.dot(delta.normalize()) < 0.80) continue; // 准心附近视锥
+            double dot = dir.dot(delta.normalize());
+            if (dot < 0.80) continue;
             if (blockedBefore(viewer, eye, t.getEyePosition(), dist)) continue;
-            if (dist < bestDist) { bestDist = dist; best = t; }
+            double score = dot - dist * 0.0015;
+            if (score > bestScore) { bestScore = score; best = t; }
         }
         return best;
     }

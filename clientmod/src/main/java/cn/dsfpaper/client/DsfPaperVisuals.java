@@ -1,19 +1,31 @@
 package cn.dsfpaper.client;
 
+import cn.dsfpaper.client.mixin.DisplayAccess;
+import cn.dsfpaper.client.mixin.ItemDisplayAccess;
+import cn.dsfpaper.client.mixin.TextDisplayAccess;
+import com.mojang.math.Transformation;
 import net.minecraft.ChatFormatting;
+import net.minecraft.core.component.DataComponents;
 import net.minecraft.core.particles.DustParticleOptions;
 import net.minecraft.core.particles.ParticleOptions;
 import net.minecraft.core.particles.ParticleTypes;
 import net.minecraft.network.chat.Component;
+import net.minecraft.resources.Identifier;
 import net.minecraft.server.level.ServerBossEvent;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.sounds.SoundEvents;
 import net.minecraft.sounds.SoundSource;
 import net.minecraft.world.BossEvent;
+import net.minecraft.world.entity.Display;
 import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Items;
 import net.minecraft.world.phys.Vec3;
+import org.joml.Quaternionf;
+import org.joml.Vector3f;
 
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -24,8 +36,8 @@ import java.util.UUID;
 
 /**
  * 单机（内置服务端）完整视觉：与服务端插件同参数同节奏。
- * 仙逆风金色粒子发射特效、命中 3D 球形环绕粒子、放大追踪箭头光柱、
- * 金色 BossBar + 动态金色边框 + ActionBar「定 X.Xs」。
+ * 仙逆风旋转金环发射、命中 3D 球面长黄符环绕（可见旋转动画，粒子只点缀）、
+ * 头顶 TextDisplay 倒计时（切换数字无残留）、追踪箭头光柱、金色 BossBar 与动态边框。
  */
 public final class DsfPaperVisuals {
 
@@ -44,10 +56,12 @@ public final class DsfPaperVisuals {
         Runnable onHit;
         int phase, fadeWait, fadeIndex, ticks;
         double spin;
+        final List<Display.ItemDisplay> halo = new ArrayList<>();
     }
 
     private static final class Sphere {
         LivingEntity target;
+        final List<Display.ItemDisplay> rings = new ArrayList<>();
         int ticksLeft;
         double phase;
     }
@@ -64,10 +78,17 @@ public final class DsfPaperVisuals {
         Entity target;
     }
 
+    private static final class Timer {
+        LivingEntity target;
+        Display.TextDisplay display;
+        long until;
+    }
+
     private static final List<Beam> BEAMS = new ArrayList<>();
     private static final List<Sphere> SPHERES = new ArrayList<>();
     private static final Map<UUID, StunVisual> STUN_VISUALS = new HashMap<>();
     private static final Map<UUID, Arrow> ARROW_TARGETS = new HashMap<>();
+    private static final Map<UUID, Timer> TIMERS = new HashMap<>();
     private static net.minecraft.server.MinecraftServer SERVER;
 
     private DsfPaperVisuals() { }
@@ -90,53 +111,68 @@ public final class DsfPaperVisuals {
         level.playSound(null, v.x, v.y, v.z, SoundEvents.ENDERMAN_TELEPORT, SoundSource.PLAYERS, 1.0f, 0.7f);
     }
 
-    // ---------- 粒子工具 ----------
+    /** 定身结束爆开：少量金色粒子 + 爆破音 */
+    public static void playExplode(ServerLevel level, Vec3 v) {
+        particle(level, DUST_BRIGHT, v.add(0, 1, 0), 10, 0.6);
+        level.playSound(null, v.x, v.y, v.z, SoundEvents.GENERIC_EXPLODE, SoundSource.PLAYERS, 0.9f, 1.4f);
+    }
+
+    // ---------- 粒子 / 实体工具 ----------
 
     private static void particle(ServerLevel l, ParticleOptions o, Vec3 p, int count, double spread) {
         l.sendParticles(o, p.x, p.y, p.z, count, spread, spread, spread, 0);
     }
 
-    /** 仙逆风金色光核：双层旋转环 + 放射光带 + 中心亮点（垂直于 dir 平面） */
-    private static void goldCore(ServerLevel l, Vec3 center, Vec3 dir, double radius, double spin, int spokes) {
+    private static ItemStack modelPaper(String model) {
+        ItemStack stack = new ItemStack(Items.PAPER);
+        stack.set(DataComponents.ITEM_MODEL, Identifier.fromNamespaceAndPath("dsfpaper", model));
+        return stack;
+    }
+
+    private static Display.ItemDisplay spawnItem(ServerLevel level, Vec3 pos) {
+        Display.ItemDisplay d = new Display.ItemDisplay(EntityType.ITEM_DISPLAY, level);
+        ((ItemDisplayAccess) d).dsfpaper$setItemStack(modelPaper("long_talisman"));
+        d.setNoGravity(true);
+        d.setPos(pos.x, pos.y, pos.z);
+        level.addFreshEntity(d);
+        return d;
+    }
+
+    private static void spin(Display.ItemDisplay d, float radians, float scale) {
+        ((DisplayAccess) d).dsfpaper$setTransformation(new Transformation(
+                new Vector3f(),
+                new Quaternionf().rotateY(radians),
+                new Vector3f(scale, scale, scale),
+                new Quaternionf()));
+    }
+
+    /** 少量金色点缀：一个 10 点旋转环 */
+    private static void goldRing(ServerLevel l, Vec3 center, Vec3 dir, double radius, double spin) {
         Vec3 right = dir.cross(new Vec3(0, 1, 0));
         if (right.lengthSqr() < 0.001) right = new Vec3(1, 0, 0);
         right = right.normalize();
         Vec3 up = right.cross(dir).normalize();
-        for (int ring = 0; ring < 2; ring++) {
-            double r = radius * (ring == 0 ? 1.0 : 0.62);
-            for (int i = 0; i < 18; i++) {
-                double a = spin * (ring == 0 ? 1 : -1.6) + i * Math.PI * 2 / 18;
-                Vec3 p = center.add(right.scale(Math.cos(a) * r)).add(up.scale(Math.sin(a) * r));
-                particle(l, ring == 0 ? DUST : DUST_BRIGHT, p, 1, 0);
-            }
+        for (int i = 0; i < 10; i++) {
+            double a = spin + i * Math.PI * 2 / 10;
+            particle(l, DUST, center.add(right.scale(Math.cos(a) * radius))
+                    .add(up.scale(Math.sin(a) * radius)), 1, 0);
         }
-        for (int s = 0; s < spokes; s++) {
-            double a = spin * 1.3 + s * Math.PI * 2 / spokes;
-            for (double d = 0.35; d <= 2.4; d += 0.32) {
-                Vec3 p = center.add(right.scale(Math.cos(a) * radius * d))
-                        .add(up.scale(Math.sin(a) * radius * d))
-                        .add(dir.scale(Math.sin(a * 3 + spin) * 0.18));
-                particle(l, DUST, p, 1, 0);
-            }
-        }
-        particle(l, ParticleTypes.END_ROD, center, 3, 0.1);
     }
 
-    /** 命中瞬间大爆发：金色球壳 + 放射束 + 音效 */
+    /** 命中瞬间：小范围金色球壳 + 金环（粒子压低） */
     private static void burstFx(ServerLevel l, Vec3 center, Vec3 dir) {
-        for (int i = 0; i < 40; i++) {
+        for (int i = 0; i < 14; i++) {
             double a = i * 2.399963;
-            double y = 1 - 2.0 * (i + 0.5) / 40;
+            double y = 1 - 2.0 * (i + 0.5) / 14;
             double r = Math.sqrt(Math.max(0, 1 - y * y));
-            particle(l, DUST_BRIGHT, center.add(Math.cos(a) * r * 1.5, y * 1.5, Math.sin(a) * r * 1.5),
-                    2, 0.03);
+            particle(l, DUST_BRIGHT,
+                    center.add(Math.cos(a) * r * 1.3, y * 1.3, Math.sin(a) * r * 1.3), 1, 0);
         }
-        goldCore(l, center, dir, 1.1, 0, 8);
+        goldRing(l, center, dir, 1.1, 0);
     }
 
-    // ---------- 发射 ----------
+    // ---------- 发射：旋转金环 ----------
 
-    /** 普通符咒：金色能量团沿准星/目标方向以 30 格/秒推进，命中后残迹按顺序渐隐 */
     public static void launchStrips(ServerPlayer caster, Vec3 end, Runnable onHit) {
         ServerLevel level = (ServerLevel) caster.level();
         Vec3 start = caster.getEyePosition();
@@ -151,11 +187,11 @@ public final class DsfPaperVisuals {
         b.total = total;
         b.perTick = PER_TICK;
         b.onHit = onHit;
+        for (int i = 0; i < 3; i++) b.halo.add(spawnItem(level, start));
         BEAMS.add(b);
         playCast(caster);
     }
 
-    /** 追踪符咒：金色光带自动追踪，可穿墙、跟随瞬移 */
     public static void launchHoming(ServerPlayer caster, Entity target, Vec3 fallback, Runnable onHit) {
         ServerLevel level = (ServerLevel) caster.level();
         Beam b = new Beam();
@@ -173,46 +209,105 @@ public final class DsfPaperVisuals {
         }
         b.onHit = onHit;
         b.perTick = PER_TICK;
+        for (int i = 0; i < 3; i++) b.halo.add(spawnItem(level, b.start));
         BEAMS.add(b);
         playCast(caster);
     }
 
-    // ---------- 3D 球形环绕 ----------
+    private static void clearHalo(Beam b) {
+        for (Display.ItemDisplay d : b.halo) d.discard();
+        b.halo.clear();
+    }
 
-    /** 命中后 3D 球形环绕粒子（替换单向 10 张黄符环绕） */
+    // ---------- 3D 球面旋转环绕 ----------
+
     public static void startSphere(LivingEntity target, int ticks) {
         stopSphere(target);
         Sphere s = new Sphere();
         s.target = target;
         s.ticksLeft = ticks;
+        ServerLevel l = (ServerLevel) target.level();
+        Vec3 c = target.position();
+        for (int i = 0; i < 10; i++) s.rings.add(spawnItem(l, c));
         SPHERES.add(s);
     }
 
     public static void stopSphere(LivingEntity target) {
-        SPHERES.removeIf(s -> s.target.getUUID().equals(target.getUUID()));
+        Iterator<Sphere> it = SPHERES.iterator();
+        while (it.hasNext()) {
+            Sphere s = it.next();
+            if (!s.target.getUUID().equals(target.getUUID())) continue;
+            for (Display.ItemDisplay d : s.rings) d.discard();
+            it.remove();
+        }
     }
 
     private static void drawSphere(Sphere s) {
         ServerLevel l = (ServerLevel) s.target.level();
-        Vec3 c = s.target.position().add(0, 1.0, 0);
-        double radius = Math.max(1.3, s.target.getBbHeight() * 0.9);
-        int n = 36;
+        Vec3 c = s.target.position().add(0, s.target.getBbHeight() * 0.5, 0);
+        double radius = Math.max(1.3, s.target.getBbHeight() * 0.85);
+        int n = s.rings.size();
         for (int i = 0; i < n; i++) {
-            double a = i * 2.399963 + s.phase;
+            double a = i * 2.399963 + s.phase; // 黄金角球面 + 整体旋转
             double y = 1 - 2.0 * (i + 0.5) / n;
             double r = Math.sqrt(Math.max(0, 1 - y * y));
-            particle(l, i % 4 == 0 ? DUST_BRIGHT : DUST,
-                    c.add(Math.cos(a) * r * radius, y * radius, Math.sin(a) * r * radius), 1, 0);
+            Display.ItemDisplay d = s.rings.get(i);
+            d.teleportTo(c.x + Math.cos(a) * r * radius,
+                    c.y + y * radius, c.z + Math.sin(a) * r * radius);
+            spin(d, (float) (a * 1.6), 1.0f);
         }
-        for (int ring = 0; ring < 2; ring++) {
-            for (int i = 0; i < 20; i++) {
-                double a = i * Math.PI * 2 / 20 + s.phase * (ring == 0 ? 1.5 : -1.1);
-                double x = Math.cos(a) * radius, z = Math.sin(a) * radius;
-                double y = ring == 0 ? 0 : x * 0.55;
-                particle(l, ParticleTypes.END_ROD, c.add(x, y, z), 1, 0);
+        goldRing(l, c, new Vec3(0, 1, 0), radius, s.phase); // 少量点缀
+        s.phase += 0.14;
+    }
+
+    // ---------- 头顶倒计时（TextDisplay，切换数字无残留） ----------
+
+    public static void startTimer(LivingEntity target, long until) {
+        stopTimer(target);
+        ServerLevel l = (ServerLevel) target.level();
+        Vec3 c = target.position().add(0, target.getBbHeight() + 0.65, 0);
+        Display.TextDisplay d = new Display.TextDisplay(EntityType.TEXT_DISPLAY, l);
+        ((TextDisplayAccess) d).dsfpaper$setBillboard(Display.BillboardConstraints.CENTER);
+        ((TextDisplayAccess) d).dsfpaper$setText(timerText(until));
+        d.setNoGravity(true);
+        d.setPos(c.x, c.y, c.z);
+        l.addFreshEntity(d);
+        Timer t = new Timer();
+        t.target = target;
+        t.display = d;
+        t.until = until;
+        TIMERS.put(target.getUUID(), t);
+    }
+
+    public static void updateTimer(LivingEntity target, long until) {
+        Timer t = TIMERS.get(target.getUUID());
+        if (t != null) { t.until = until; t.target = target; }
+    }
+
+    public static void stopTimer(LivingEntity target) {
+        Timer t = TIMERS.remove(target.getUUID());
+        if (t != null) t.display.discard();
+    }
+
+    private static Component timerText(long until) {
+        return Component.literal("定 " + String.format("%.1fs",
+                Math.max(0, until - System.currentTimeMillis()) / 1000.0))
+                .withStyle(ChatFormatting.GOLD);
+    }
+
+    private static void tickTimers(long now) {
+        Iterator<Map.Entry<UUID, Timer>> it = TIMERS.entrySet().iterator();
+        while (it.hasNext()) {
+            Timer t = it.next().getValue();
+            if (t.target.isRemoved() || t.display.isRemoved() || now >= t.until) {
+                t.display.discard();
+                it.remove();
+                continue;
             }
+            Vec3 c = t.target.position().add(0, t.target.getBbHeight() + 0.65, 0);
+            t.display.teleportTo(c.x, c.y, c.z);
+            ((TextDisplayAccess) t.display).dsfpaper$setText(timerText(t.until));
         }
-        s.phase += 0.12;
     }
 
     // ---------- 玩家定身 HUD ----------
@@ -255,18 +350,15 @@ public final class DsfPaperVisuals {
         if (viewer.isRemoved() || t.isRemoved() || viewer.level() != t.level()) return;
         ServerLevel l = (ServerLevel) viewer.level();
         double x = t.getX(), y = t.getY() + t.getBbHeight() + 1.8, z = t.getZ();
-        double bob = Math.sin(now / 200.0) * 0.18;
-        y += bob;
-        // 向下的大箭头（放大 3 倍，远处也看得清）
+        y += Math.sin(now / 200.0) * 0.18;
         for (int i = 0; i <= 6; i++) {
             double d = i * 0.45;
-            particle(l, DUST_BRIGHT, new Vec3(x - d, y + d * 0.9, z), 2, 0);
-            particle(l, DUST_BRIGHT, new Vec3(x + d, y + d * 0.9, z), 2, 0);
+            particle(l, DUST_BRIGHT, new Vec3(x - d, y + d * 0.9, z), 1, 0);
+            particle(l, DUST_BRIGHT, new Vec3(x + d, y + d * 0.9, z), 1, 0);
         }
-        particle(l, DUST_BRIGHT, new Vec3(x, y - 0.3, z), 4, 0.15);
-        // 金色光柱
-        for (int i = 0; i < 8; i++) {
-            particle(l, DUST, new Vec3(x, y + 0.5 + i * 0.55, z), 2, 0.05);
+        particle(l, DUST_BRIGHT, new Vec3(x, y - 0.3, z), 2, 0.15);
+        for (int i = 0; i < 4; i++) {
+            particle(l, DUST, new Vec3(x, y + 0.5 + i * 0.9, z), 1, 0.05);
         }
     }
 
@@ -277,6 +369,7 @@ public final class DsfPaperVisuals {
         tickSpheres();
         tickStunVisuals(now);
         for (Arrow a : new ArrayList<>(ARROW_TARGETS.values())) drawArrow(a, now);
+        tickTimers(now);
     }
 
     private static void tickBeams() {
@@ -285,12 +378,12 @@ public final class DsfPaperVisuals {
             Beam b = it.next();
             if (b.phase == 0) {
                 b.ticks++;
-                b.spin += 0.28;
+                b.spin += 0.30;
                 Vec3 dest;
                 if (b.target != null) {
                     if (!b.target.isRemoved()) { dest = b.target.getEyePosition(); b.lastKnown = dest; }
                     else dest = b.lastKnown;
-                    if (dest == null) { it.remove(); continue; }
+                    if (dest == null) { clearHalo(b); it.remove(); continue; }
                 } else {
                     b.traveled += b.perTick;
                     dest = b.start.add(b.dir.scale(b.total));
@@ -300,6 +393,7 @@ public final class DsfPaperVisuals {
                 if (remaining < 1.3 || (b.target == null && b.traveled >= b.total)) {
                     Vec3 d = b.dir.lengthSqr() > 0 ? b.dir : new Vec3(0, 1, 0);
                     burstFx(b.level, dest, d);
+                    clearHalo(b);
                     if (b.onHit != null) b.onHit.run();
                     b.phase = 1;
                     b.total = b.cur.distanceTo(b.start);
@@ -307,16 +401,25 @@ public final class DsfPaperVisuals {
                 }
                 b.dir = v.normalize();
                 b.cur = b.cur.add(b.dir.scale(Math.min(b.perTick, remaining)));
-                goldCore(b.level, b.cur, b.dir, 0.9, b.spin, 6);
-                for (int t = 1; t <= 3; t++) {
-                    particle(b.level, DUST, b.cur.subtract(b.dir.scale(t * 0.6)), 2, 0.12);
+                // 旋转金环：3 张长黄符在垂直飞行方向的平面上环绕
+                Vec3 right = b.dir.cross(new Vec3(0, 1, 0));
+                if (right.lengthSqr() < 0.001) right = new Vec3(1, 0, 0);
+                right = right.normalize();
+                Vec3 up = right.cross(b.dir).normalize();
+                for (int i = 0; i < b.halo.size(); i++) {
+                    double a = b.spin + i * Math.PI * 2 / b.halo.size();
+                    Vec3 p = b.cur.add(right.scale(Math.cos(a) * 0.95))
+                            .add(up.scale(Math.sin(a) * 0.95));
+                    b.halo.get(i).teleportTo(p.x, p.y, p.z);
+                    spin(b.halo.get(i), (float) (a * 1.5), 1.0f);
                 }
-                if (b.ticks > 400) b.phase = 1;
+                goldRing(b.level, b.cur, b.dir, 0.9, -b.spin);
+                if (b.ticks > 400) { clearHalo(b); b.phase = 1; }
             } else {
-                if (++b.fadeWait % 3 == 0) {
-                    Vec3 p = b.start.add(b.dir.scale(b.total * (b.fadeIndex + 1) / 10.0));
-                    particle(b.level, ParticleTypes.END_ROD, p, 4, 0.15);
-                    if (++b.fadeIndex >= 10 || b.total <= 0) it.remove();
+                if (++b.fadeWait % 4 == 0) {
+                    Vec3 p = b.start.add(b.dir.scale(b.total * (b.fadeIndex + 1) / 8.0));
+                    particle(b.level, ParticleTypes.END_ROD, p, 2, 0.1);
+                    if (++b.fadeIndex >= 8 || b.total <= 0) it.remove();
                 }
             }
         }
@@ -326,7 +429,11 @@ public final class DsfPaperVisuals {
         Iterator<Sphere> it = SPHERES.iterator();
         while (it.hasNext()) {
             Sphere s = it.next();
-            if (--s.ticksLeft <= 0 || s.target.isRemoved() || !s.target.isAlive()) { it.remove(); continue; }
+            if (--s.ticksLeft <= 0 || s.target.isRemoved() || !s.target.isAlive()) {
+                for (Display.ItemDisplay d : s.rings) d.discard();
+                it.remove();
+                continue;
+            }
             drawSphere(s);
         }
     }
@@ -368,7 +475,11 @@ public final class DsfPaperVisuals {
     }
 
     public static void cleanup() {
+        for (Beam b : BEAMS) clearHalo(b);
+        for (Sphere s : SPHERES) for (Display.ItemDisplay d : s.rings) d.discard();
+        for (Timer t : TIMERS.values()) t.display.discard();
         for (StunVisual v : STUN_VISUALS.values()) v.bar.removeAllPlayers();
-        BEAMS.clear(); SPHERES.clear(); ARROW_TARGETS.clear(); STUN_VISUALS.clear();
+        BEAMS.clear(); SPHERES.clear(); ARROW_TARGETS.clear();
+        STUN_VISUALS.clear(); TIMERS.clear();
     }
 }
