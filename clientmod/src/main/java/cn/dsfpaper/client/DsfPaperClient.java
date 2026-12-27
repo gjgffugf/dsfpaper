@@ -60,7 +60,8 @@ public final class DsfPaperClient implements ClientModInitializer {
             tickAttack(client);
         });
 
-        HudRenderCallback.EVENT.register((graphics, delta) -> drawTrackingHud(client, graphics));
+        HudRenderCallback.EVENT.register((graphics, delta) ->
+                drawTrackingHud(Minecraft.getInstance(), graphics));
     }
 
     /** 固定大小 HUD 向下箭头：不随距离缩放、不做世界内粒子，切换目标零残影 */

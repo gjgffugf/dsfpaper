@@ -105,12 +105,12 @@ public final class DsfPaperMod implements ModInitializer {
         net.fabricmc.fabric.api.command.v2.CommandRegistrationCallback.EVENT.register(
                 (dispatcher, registryAccess, environment) ->
                         dispatcher.register(net.minecraft.commands.Commands.literal("ds")
-                                .then(net.minecraft.commands.Commands.literal("debug").executes(ctx -> {
+                                .then(net.minecraft.commands.Commands.literal("debug")
+                                        // 1.21.11 权限改为 PermissionProviderCheck；此级即 OP 级
+                                        .requires(net.minecraft.commands.Commands.hasPermission(
+                                                net.minecraft.commands.Commands.LEVEL_GAMEMASTERS))
+                                        .executes(ctx -> {
                                     net.minecraft.commands.CommandSourceStack src = ctx.getSource();
-                                    if (!src.hasPermission(2)) {
-                                        src.sendFailure(Component.literal("§c仅 OP 可用"));
-                                        return 0;
-                                    }
                                     if (!(src.getEntity() instanceof ServerPlayer p)) {
                                         src.sendFailure(Component.literal("§c仅玩家可用"));
                                         return 0;
