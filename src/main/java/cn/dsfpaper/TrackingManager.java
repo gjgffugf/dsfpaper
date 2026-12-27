@@ -69,12 +69,7 @@ public final class TrackingManager implements Listener {
                 current.put(id, best.getUniqueId());
                 plugin.visuals().setArrowTarget(p, best);
             }
-            // 固定大小 HUD 指示（ActionBar 文本，无世界内粒子、无远小近大、切换无残影）
-            if (!plugin.stun().isStunned(p)) {
-                p.sendActionBar(best == null
-                        ? net.kyori.adventure.text.Component.text("§6追踪指标 开启 §7· 无可见目标")
-                        : net.kyori.adventure.text.Component.text("§6▼ 指向 §e" + best.getName()));
-            }
+            // 指示器只在生物头顶（Display 实体），不在屏幕上叠加文本
         }
     }
 

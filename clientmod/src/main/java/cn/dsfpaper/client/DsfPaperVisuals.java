@@ -78,6 +78,7 @@ public final class DsfPaperVisuals {
     private static final class Arrow {
         ServerPlayer viewer;
         Entity target;
+        Display.ItemDisplay display; // 头顶箭头实体：不用粒子，切换目标直接换实体，无残影
     }
 
     private static final class Timer {
@@ -596,32 +597,66 @@ public final class DsfPaperVisuals {
         player.displayClientMessage(Component.empty(), true);
     }
 
-    // ---------- 追踪箭头（放大 + 光柱，远处可见） ----------
+    // ---------- 追踪箭头：目标头顶的 Display 实体，固定屏幕大小、无残影 ----------
+
+    private static Vec3 arrowPos(Entity t, long now) {
+        double y = t.getY() + t.getBbHeight() + 1.1 + Math.sin(now / 200.0) * 0.12;
+        return new Vec3(t.getX(), y, t.getZ());
+    }
+
+    /** 按距离补偿缩放：屏幕像素大小恒定，不属于远小近大 */
+    private static float arrowScale(double distance) {
+        return (float) Math.max(0.6, Math.min(18.0, distance * 0.09));
+    }
 
     public static void setArrowTarget(ServerPlayer viewer, Entity target) {
         UUID id = viewer.getUUID();
-        if (target == null) { ARROW_TARGETS.remove(id); return; }
+        Arrow old = ARROW_TARGETS.get(id);
+        if (target == null) {
+            if (old != null && old.display != null) old.display.discard();
+            ARROW_TARGETS.remove(id);
+            return;
+        }
+        if (old != null && old.target != null && old.display != null
+                && !old.display.isRemoved()
+                && old.target.getUUID().equals(target.getUUID())) {
+            old.viewer = viewer;
+            old.target = target; // 目标不变，复用实体，不产生任何残影
+            return;
+        }
+        if (old != null && old.display != null) old.display.discard();
         Arrow a = new Arrow();
         a.viewer = viewer;
         a.target = target;
+        ServerLevel l = (ServerLevel) viewer.level();
+        Vec3 c = arrowPos(target, System.currentTimeMillis());
+        Display.ItemDisplay d = new Display.ItemDisplay(EntityType.ITEM_DISPLAY, l);
+        ((ItemDisplayAccess) d).dsfpaper$setItemStack(modelPaper("track_arrow"));
+        ((DisplayAccess) d).dsfpaper$setBillboard(Display.BillboardConstraints.CENTER);
+        d.setNoGravity(true);
+        d.setPos(c.x, c.y, c.z);
+        l.addFreshEntity(d);
+        a.display = d;
         ARROW_TARGETS.put(id, a);
     }
 
-    private static void drawArrow(Arrow a, long now) {
-        ServerPlayer viewer = a.viewer;
-        Entity t = a.target;
-        if (viewer.isRemoved() || t.isRemoved() || viewer.level() != t.level()) return;
-        ServerLevel l = (ServerLevel) viewer.level();
-        double x = t.getX(), y = t.getY() + t.getBbHeight() + 1.8, z = t.getZ();
-        y += Math.sin(now / 200.0) * 0.18;
-        for (int i = 0; i <= 6; i++) {
-            double d = i * 0.45;
-            particle(l, DUST_BRIGHT, new Vec3(x - d, y + d * 0.9, z), 1, 0);
-            particle(l, DUST_BRIGHT, new Vec3(x + d, y + d * 0.9, z), 1, 0);
-        }
-        particle(l, DUST_BRIGHT, new Vec3(x, y - 0.3, z), 2, 0.15);
-        for (int i = 0; i < 4; i++) {
-            particle(l, DUST, new Vec3(x, y + 0.5 + i * 0.9, z), 1, 0.05);
+    private static void tickArrows(long now) {
+        Iterator<Map.Entry<UUID, Arrow>> it = ARROW_TARGETS.entrySet().iterator();
+        while (it.hasNext()) {
+            Arrow a = it.next().getValue();
+            if (a.viewer.isRemoved() || a.target.isRemoved()
+                    || a.viewer.level() != a.target.level()
+                    || a.display == null || a.display.isRemoved()) {
+                if (a.display != null) a.display.discard();
+                it.remove();
+                continue;
+            }
+            Vec3 c = arrowPos(a.target, now);
+            a.display.teleportTo(c.x, c.y, c.z);
+            double dist = a.viewer.getEyePosition().distanceTo(c);
+            float s = arrowScale(dist);
+            ((DisplayAccess) a.display).dsfpaper$setTransformation(new Transformation(
+                    new Vector3f(), new Quaternionf(), new Vector3f(s, s, s), new Quaternionf()));
         }
     }
 
@@ -631,7 +666,7 @@ public final class DsfPaperVisuals {
         tickBeams();
         tickSpheres();
         tickStunVisuals(now);
-        // 箭头指示器已改为客户端固定大小 HUD，这里不再绘制世界内粒子（切换目标会留残影）
+        tickArrows(now); // 头顶箭头 Display 实体：每 tick 按距离补偿缩放，切换无粒子残影
         tickTimers(now);
         tickExBeams();
         tickChainFx();
@@ -746,6 +781,7 @@ public final class DsfPaperVisuals {
         for (Beam b : BEAMS) clearHalo(b);
         for (Sphere s : SPHERES) for (Display.ItemDisplay d : s.rings) d.discard();
         for (Timer t : TIMERS.values()) t.display.discard();
+        for (Arrow a : ARROW_TARGETS.values()) if (a.display != null) a.display.discard();
         for (StunVisual v : STUN_VISUALS.values()) v.bar.removeAllPlayers();
         for (ExBeam b : EX_BEAMS) for (Display.ItemDisplay d : b.strips) d.discard();
         for (ChainFx c : CHAIN_FX) for (Display.ItemDisplay d : c.marks) d.discard();

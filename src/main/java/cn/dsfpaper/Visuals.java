@@ -335,6 +335,11 @@ public final class Visuals {
 
     // ---------- 追踪箭头 ----------
 
+    /** 屏幕像素大小恒定：Display 实体缩放随距离线性放大，抵消透视远小近大 */
+    private static float arrowScale(double distance) {
+        return (float) Math.max(0.6, Math.min(18.0, distance * 0.09));
+    }
+
     private void makeViewerOnly(org.bukkit.entity.Entity display, Player viewer) {
         try {
             Method m = display.getClass().getMethod("setVisibleByDefault", boolean.class);
@@ -346,7 +351,7 @@ public final class Visuals {
         } catch (Throwable ignored) { }
     }
 
-    /** 目标头顶放大的向下箭头 + 金色光柱（远处也看得清）；目标变化立即转移 */
+    /** 目标头顶的向下箭头 Display 实体；按距离补偿缩放，远近看一样大，切换直接换实体无残影 */
     void setArrowTarget(Player viewer, LivingEntity target) {
         UUID id = viewer.getUniqueId();
         Arrow old = arrows.get(id);
@@ -365,9 +370,11 @@ public final class Visuals {
         d.setPersistent(false);
         d.setItemStack(plugin.items().arrowItem());
         try {
+            d.setBillboard(Display.Billboard.CENTER); // 始终正对观察者
+            float s = arrowScale(viewer.getEyeLocation().distance(c));
             d.setTransformation(new Transformation(
                     new Vector3f(), new Quaternionf(),
-                    new Vector3f(3.0f, 3.0f, 3.0f), new Quaternionf()));
+                    new Vector3f(s, s, s), new Quaternionf()));
         } catch (Throwable ignored) { }
         makeViewerOnly(d, viewer);
         a.display = d;
@@ -465,7 +472,13 @@ public final class Visuals {
             Location c = a.target.getLocation().clone().add(0, 2.4, 0);
             double bob = Math.sin(System.currentTimeMillis() / 200.0) * 0.18;
             a.display.teleport(c.clone().add(0, bob, 0));
-            // 粒子光柱已移除：目标切换会留下残影，指示器统一由 HUD 文本承担
+            // 每 tick 按距离补偿缩放：箭头挂在生物头顶，但屏幕大小固定、无粒子残影
+            try {
+                float s = arrowScale(viewer.getEyeLocation().distance(c));
+                a.display.setTransformation(new Transformation(
+                        new Vector3f(), new Quaternionf(),
+                        new Vector3f(s, s, s), new Quaternionf()));
+            } catch (Throwable ignored) { }
         }
     }
 
