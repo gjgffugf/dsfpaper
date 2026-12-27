@@ -259,8 +259,8 @@ public final class Visuals {
         for (int i = 0; i < 8; i++) {
             double a = i * Math.PI * 2 / 8;
             s.strips.add(spawnItem(s.base.clone()));
-            s.vel.add(new Vector(Math.cos(a) * 0.22, 0.10 + (i % 3) * 0.03,
-                    Math.sin(a) * 0.22));
+            s.vel.add(new Vector(Math.cos(a) * 0.46, 0.18 + (i % 3) * 0.05,
+                    Math.sin(a) * 0.46));
         }
         scatters.add(s);
     }
@@ -275,7 +275,7 @@ public final class Visuals {
                 d.teleport(s.base.clone().add(s.vel.get(i).clone().multiply(s.age)));
                 spin(d, (float) (s.age * 0.3 + i), 1.0f);
             }
-            if (s.age >= 14) {
+            if (s.age >= 9) {
                 for (ItemDisplay d : s.strips) d.remove();
                 it.remove();
             }
@@ -465,11 +465,7 @@ public final class Visuals {
             Location c = a.target.getLocation().clone().add(0, 2.4, 0);
             double bob = Math.sin(System.currentTimeMillis() / 200.0) * 0.18;
             a.display.teleport(c.clone().add(0, bob, 0));
-            // 金色光柱（少量）
-            for (int i = 0; i < 4; i++) {
-                c.getWorld().spawnParticle(Particle.DUST,
-                        c.clone().add(0, 0.4 + i * 0.9, 0), 1, 0, 0, 0, 0, GOLD_BRIGHT);
-            }
+            // 粒子光柱已移除：目标切换会留下残影，指示器统一由 HUD 文本承担
         }
     }
 

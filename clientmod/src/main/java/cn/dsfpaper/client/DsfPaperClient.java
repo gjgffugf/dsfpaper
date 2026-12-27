@@ -3,13 +3,21 @@ package cn.dsfpaper.client;
 import com.mojang.blaze3d.platform.InputConstants;
 import net.fabricmc.api.ClientModInitializer;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
+import net.fabricmc.fabric.api.client.rendering.v1.HudRenderCallback;
 import net.fabricmc.fabric.api.client.keybinding.v1.KeyBindingHelper;
 import net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking;
 import net.minecraft.client.KeyMapping;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
 import net.minecraft.resources.Identifier;
+import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.level.ClipContext;
+import net.minecraft.world.phys.AABB;
+import net.minecraft.world.phys.BlockHitResult;
+import net.minecraft.world.phys.HitResult;
+import net.minecraft.world.phys.Vec3;
 import org.lwjgl.glfw.GLFW;
 
 /**
@@ -25,6 +33,8 @@ public final class DsfPaperClient implements ClientModInitializer {
     private static boolean prevAttack;
     private static int holdTicks;
     private static boolean burstSent;
+    /** 客户端本地指标开关；HUD 指示器由它驱动，不依赖世界内实体 / 粒子 */
+    private static boolean trackingEnabled;
 
     @Override
     public void onInitializeClient() {
@@ -39,6 +49,7 @@ public final class DsfPaperClient implements ClientModInitializer {
 
         ClientTickEvents.END_CLIENT_TICK.register(client -> {
             while (trackKey.consumeClick()) {
+                trackingEnabled = !trackingEnabled;
                 // 单机内置服务端与客户端同进程，接收器必然已注册，直接发；
                 // 联机时才用 canSend 判断插件是否声明了通道。
                 if (client.hasSingleplayerServer()
@@ -48,6 +59,50 @@ public final class DsfPaperClient implements ClientModInitializer {
             }
             tickAttack(client);
         });
+
+        HudRenderCallback.EVENT.register((graphics, delta) -> drawTrackingHud(client, graphics));
+    }
+
+    /** 固定大小 HUD 向下箭头：不随距离缩放、不做世界内粒子，切换目标零残影 */
+    private static void drawTrackingHud(Minecraft client, GuiGraphics g) {
+        if (!trackingEnabled || client.player == null || client.level == null) return;
+        int cx = g.guiWidth() / 2;
+        int y = 10;
+        // 向下箭头的固定像素三角形（宽 20、高 10）
+        for (int i = 0; i < 10; i++) {
+            int half = 10 - i;
+            g.fill(cx - half, y + i, cx + half + 1, y + i + 1,
+                    i < 2 ? 0xFFFFF2A0 : 0xFFFFC828);
+        }
+        LivingEntity target = findHudTarget(client);
+        String label = target == null ? "无可见目标" : "▼ 指向 " + target.getName().getString();
+        g.drawCenteredString(client.font, label, cx, y + 13, 0xFFFFC828);
+    }
+
+    /** 与服务端一致的选目标逻辑：准心附近、无遮挡、夹角优先 */
+    private static LivingEntity findHudTarget(Minecraft client) {
+        Vec3 eye = client.player.getEyePosition();
+        Vec3 dir = client.player.getViewVector(1.0f).normalize();
+        double r = 150.0;
+        LivingEntity best = null;
+        double bestScore = -Double.MAX_VALUE;
+        AABB box = new AABB(eye.x - r, eye.y - r, eye.z - r,
+                eye.x + r, eye.y + r, eye.z + r);
+        for (LivingEntity t : client.level.getEntitiesOfClass(LivingEntity.class, box)) {
+            if (t == client.player || t.isRemoved()) continue;
+            Vec3 delta = t.getEyePosition().subtract(eye);
+            double dist = delta.length();
+            if (dist > r || dist < 0.001) continue;
+            double dot = dir.dot(delta.normalize());
+            if (dot < 0.80) continue;
+            BlockHitResult hit = client.level.clip(new ClipContext(eye, t.getEyePosition(),
+                    ClipContext.Block.COLLIDER, ClipContext.Fluid.NONE, client.player));
+            if (hit.getType() != HitResult.Type.MISS
+                    && hit.getLocation().distanceTo(eye) < dist - 0.8) continue;
+            double score = dot - dist * 0.0015;
+            if (score > bestScore) { bestScore = score; best = t; }
+        }
+        return best;
     }
 
     /** 单机绕开通道握手判定，联机保持静默不可用语义 */

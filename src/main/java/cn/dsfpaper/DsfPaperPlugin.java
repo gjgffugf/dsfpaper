@@ -30,6 +30,25 @@ public final class DsfPaperPlugin extends JavaPlugin {
     private int stunCooldown;
     private int trackCooldown;
     private double burstRadius;
+    private final java.util.Set<java.util.UUID> debugPlayers = new java.util.HashSet<>();
+
+    /** 调试模式：仅 OP 开启，生存模式下也不消耗物品、不进冷却 */
+    public boolean debugEnabled(Player p) {
+        return p != null && debugPlayers.contains(p.getUniqueId());
+    }
+
+    public boolean toggleDebug(Player p) {
+        java.util.UUID id = p.getUniqueId();
+        if (!debugPlayers.add(id)) { debugPlayers.remove(id); return false; }
+        return true;
+    }
+
+    /** 创造模式或调试模式：使用不消耗物品；仅调试模式额外免除冷却 */
+    public boolean noConsume(Player p) {
+        return debugEnabled(p) || p.getGameMode() == org.bukkit.GameMode.CREATIVE;
+    }
+
+    public boolean noCooldown(Player p) { return debugEnabled(p); }
 
     @Override
     public void onEnable() {
@@ -177,11 +196,20 @@ public final class DsfPaperPlugin extends JavaPlugin {
 
     @Override
     public boolean onCommand(CommandSender sender, Command command, String label, String[] args) {
+        if (command.getName().equalsIgnoreCase("ds")) {
+            if (args.length == 0 || !args[0].equalsIgnoreCase("debug")) {
+                sender.sendMessage("§c用法: /ds debug（仅 OP）");
+                return true;
+            }
+            return debugCommand(sender);
+        }
         if (!command.getName().equalsIgnoreCase("dsf")) return false;
+        if (args.length > 0 && args[0].equalsIgnoreCase("debug")) return debugCommand(sender);
         if (args.length == 0 || args[0].equalsIgnoreCase("help")) {
             sender.sendMessage("§6===== DsfPaper 定身符咒 =====");
             sender.sendMessage("§e/dsf track §7切换追踪指标（客户端 mod 按 V 或命令）");
             sender.sendMessage("§e/dsf give <stun|track> [数量] §7发放符咒");
+            sender.sendMessage("§e/ds debug §7切换调试模式（仅 OP，生存免消耗免冷却）");
             return true;
         }
         if (args[0].equalsIgnoreCase("track")) {
@@ -206,6 +234,20 @@ public final class DsfPaperPlugin extends JavaPlugin {
             return true;
         }
         sender.sendMessage("§c未知子命令，使用 /dsf help");
+        return true;
+    }
+
+    private boolean debugCommand(CommandSender sender) {
+        if (!(sender instanceof Player)) { sender.sendMessage("§c仅玩家可用"); return true; }
+        if (!sender.isOp() && !sender.hasPermission("dsf.debug")) {
+            sender.sendMessage("§c仅 OP 可用");
+            return true;
+        }
+        Player p = (Player) sender;
+        boolean on = toggleDebug(p);
+        p.sendMessage(on
+                ? "§6调试模式已开启：生存模式下使用符咒不消耗物品、不进入冷却"
+                : "§7调试模式已关闭");
         return true;
     }
 }

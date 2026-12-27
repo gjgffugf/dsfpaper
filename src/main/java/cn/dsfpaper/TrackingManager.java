@@ -69,6 +69,12 @@ public final class TrackingManager implements Listener {
                 current.put(id, best.getUniqueId());
                 plugin.visuals().setArrowTarget(p, best);
             }
+            // 固定大小 HUD 指示（ActionBar 文本，无世界内粒子、无远小近大、切换无残影）
+            if (!plugin.stun().isStunned(p)) {
+                p.sendActionBar(best == null
+                        ? net.kyori.adventure.text.Component.text("§6追踪指标 开启 §7· 无可见目标")
+                        : net.kyori.adventure.text.Component.text("§6▼ 指向 §e" + best.getName()));
+            }
         }
     }
 
@@ -110,17 +116,21 @@ public final class TrackingManager implements Listener {
         if (plugin.stun().isStunned(p)) return;
 
         long now = System.currentTimeMillis();
+        boolean freeCd = plugin.noCooldown(p);
+        boolean freeUse = plugin.noConsume(p);
         Long cd = cooldown.get(p.getUniqueId());
-        if (cd != null && now < cd) {
+        if (!freeCd && cd != null && now < cd) {
             p.sendActionBar(Component.text("追踪符咒冷却 " + String.format("%.1f", (cd - now) / 1000.0) + "s")
                     .color(NamedTextColor.GRAY));
             return;
         }
 
-        DsfPaperPlugin.consumeOne(p, item);
-        cooldown.put(p.getUniqueId(), now + plugin.trackCooldown() * 1000L);
-        // 用末影之眼读条，避免覆盖普通符咒的末影珍珠读条（两套冷却互不干扰）
-        p.setCooldown(Material.ENDER_EYE, plugin.trackCooldown() * 20);
+        if (!freeUse) DsfPaperPlugin.consumeOne(p, item);
+        if (!freeCd) {
+            cooldown.put(p.getUniqueId(), now + plugin.trackCooldown() * 1000L);
+            // 用末影之眼读条，避免覆盖普通符咒的末影珍珠读条（两套冷却互不干扰）
+            p.setCooldown(Material.ENDER_EYE, plugin.trackCooldown() * 20);
+        }
 
         LivingEntity target = currentTarget(p);
         plugin.visuals().launchHoming(p, target, () -> {

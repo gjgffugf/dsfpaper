@@ -63,6 +63,8 @@ public final class DsfPaperMod implements ModInitializer {
     private static final Map<UUID, Long> TRACK_CD = new HashMap<>();
     private static final Map<UUID, Long> EXORCISM_CD = new HashMap<>();
     private static final Set<UUID> TRACKING = new HashSet<>();
+    /** /ds debug 开启者：生存模式下也不消耗物品、不进冷却 */
+    private static final Set<UUID> DEBUG = new HashSet<>();
     /** 化魔指连锁后临时定住的生物（独立于符咒定身，不会触发结束爆炸） */
     private static final Map<UUID, LivingEntity> EXORCISM_HELD = new HashMap<>();
     private static final Map<UUID, Vec3> EXORCISM_LOCK = new HashMap<>();
@@ -99,6 +101,28 @@ public final class DsfPaperMod implements ModInitializer {
                 (payload, ctx) -> burst(ctx.player()));
         ServerPlayNetworking.registerGlobalReceiver(DsfPaperPayloads.Fire.TYPE,
                 (payload, ctx) -> fire(ctx.player()));
+        // /ds debug：仅 OP（权限等级 2），开启后生存模式免消耗免冷却
+        net.fabricmc.fabric.api.command.v2.CommandRegistrationCallback.EVENT.register(
+                (dispatcher, registryAccess, environment) ->
+                        dispatcher.register(net.minecraft.commands.Commands.literal("ds")
+                                .then(net.minecraft.commands.Commands.literal("debug").executes(ctx -> {
+                                    net.minecraft.commands.CommandSourceStack src = ctx.getSource();
+                                    if (!src.hasPermission(2)) {
+                                        src.sendFailure(Component.literal("§c仅 OP 可用"));
+                                        return 0;
+                                    }
+                                    if (!(src.getEntity() instanceof ServerPlayer p)) {
+                                        src.sendFailure(Component.literal("§c仅玩家可用"));
+                                        return 0;
+                                    }
+                                    boolean on = DEBUG.add(p.getUUID());
+                                    if (!on) DEBUG.remove(p.getUUID());
+                                    final String msg = on
+                                            ? "§6调试模式已开启：生存模式下使用不消耗物品、不进入冷却"
+                                            : "§7调试模式已关闭";
+                                    src.sendSuccess(() -> Component.literal(msg), false);
+                                    return 1;
+                                }))));
         ServerLifecycleEvents.SERVER_STOPPING.register(server -> {
             DsfPaperVisuals.cleanup();
             DsfPaperVisuals.clearServer();
@@ -112,6 +136,7 @@ public final class DsfPaperMod implements ModInitializer {
             EXORCISM_LOCK.clear();
             EXORCISM_UNTIL.clear();
             DELAYED.clear();
+            DEBUG.clear();
             TRACKING.clear();
         });
 
@@ -147,6 +172,15 @@ public final class DsfPaperMod implements ModInitializer {
         return PLAYER_STUNS.containsKey(p.getUUID());
     }
 
+    /** 创造模式或调试模式：使用不消耗物品；仅调试模式额外免除冷却 */
+    private static boolean noConsume(ServerPlayer p) {
+        return DEBUG.contains(p.getUUID()) || p.isCreative();
+    }
+
+    private static boolean noCooldown(ServerPlayer p) {
+        return DEBUG.contains(p.getUUID());
+    }
+
     /** 单次左键使用（与服务端插件左键逻辑一致） */
     private static void fire(ServerPlayer p) {
         ItemStack stack = p.getMainHandItem();
@@ -158,21 +192,25 @@ public final class DsfPaperMod implements ModInitializer {
         if (exorcism) { fireExorcism(p); return; }
 
         long now = System.currentTimeMillis();
+        boolean freeCd = noCooldown(p);
+        boolean freeUse = noConsume(p);
         Map<UUID, Long> cdMap = stun ? STUN_CD : TRACK_CD;
         int seconds = stun ? 10 : 15;
         Long cd = cdMap.get(p.getUUID());
-        if (cd != null && now < cd) {
+        if (!freeCd && cd != null && now < cd) {
             p.displayClientMessage(Component.literal(
                     "§7" + (stun ? "符咒" : "追踪符咒") + "冷却 "
                             + String.format("%.1fs", (cd - now) / 1000.0)), true);
             return;
         }
 
-        stack.shrink(1); // 无论命中与否都消耗 1 张
-        cdMap.put(p.getUUID(), now + seconds * 1000L);
-        // 两套读条用不同物品，互不干扰
-        p.getCooldowns().addCooldown(
-                new ItemStack(stun ? Items.ENDER_PEARL : Items.ENDER_EYE), seconds * 20);
+        if (!freeUse) stack.shrink(1); // 创造 / 调试不消耗
+        if (!freeCd) {
+            cdMap.put(p.getUUID(), now + seconds * 1000L);
+            // 两套读条用不同物品，互不干扰
+            p.getCooldowns().addCooldown(
+                    new ItemStack(stun ? Items.ENDER_PEARL : Items.ENDER_EYE), seconds * 20);
+        }
 
         if (stun) {
             LivingEntity target = findAimedLiving(p, RANGE, true);
@@ -197,16 +235,20 @@ public final class DsfPaperMod implements ModInitializer {
     /** 化魔指左键：发射符咒光束，独立冷却，不干扰两套符咒 */
     private static void fireExorcism(ServerPlayer p) {
         long now = System.currentTimeMillis();
+        boolean freeCd = noCooldown(p);
+        boolean freeUse = noConsume(p);
         Long cd = EXORCISM_CD.get(p.getUUID());
-        if (cd != null && now < cd) {
+        if (!freeCd && cd != null && now < cd) {
             p.displayClientMessage(Component.literal(
                     "§7化魔指冷却 " + String.format("%.1fs", (cd - now) / 1000.0)), true);
             return;
         }
         ItemStack stack = p.getMainHandItem();
-        stack.shrink(1); // 命中与否都消耗 1 个
-        EXORCISM_CD.put(p.getUUID(), now + EXORCISM_CD_MS);
-        p.getCooldowns().addCooldown(new ItemStack(Items.NETHER_STAR), 15 * 20);
+        if (!freeUse) stack.shrink(1); // 创造 / 调试不消耗
+        if (!freeCd) {
+            EXORCISM_CD.put(p.getUUID(), now + EXORCISM_CD_MS);
+            p.getCooldowns().addCooldown(new ItemStack(Items.NETHER_STAR), 15 * 20);
+        }
 
         LivingEntity target = findAimedLiving(p, RANGE, true);
         Vec3 end = target != null ? target.getEyePosition() : rayEnd(p, 30.0);
@@ -491,9 +533,8 @@ public final class DsfPaperMod implements ModInitializer {
                         "§7" + label + "冷却 "
                                 + String.format("%.1fs", (cd - now) / 1000.0)), true);
             } else if (tracking) {
-                p.displayClientMessage(Component.literal(target == null
-                        ? "§6追踪指标 §e开启 §7· 屏幕内无可见目标"
-                        : "§6追踪指标 §e开启 §7· 指向 " + target.getName().getString()), true);
+                // 指向信息由客户端固定大小 HUD 绘制，这里只提示开关状态
+                p.displayClientMessage(Component.literal("§6追踪指标 开启"), true);
             }
         }
     }
@@ -517,9 +558,13 @@ public final class DsfPaperMod implements ModInitializer {
 
         long now = System.currentTimeMillis();
         // 大招与短按单发并存：不被单发冷却拦住
-        stack.setCount(0); // 直接使用一整组
-        STUN_CD.put(p.getUUID(), now + STUN_CD_MS);
-        p.getCooldowns().addCooldown(new ItemStack(Items.ENDER_PEARL), 200);
+        boolean freeCd = noCooldown(p);
+        boolean freeUse = noConsume(p);
+        if (!freeUse) stack.setCount(0); // 创造 / 调试不消耗整组
+        if (!freeCd) {
+            STUN_CD.put(p.getUUID(), now + STUN_CD_MS);
+            p.getCooldowns().addCooldown(new ItemStack(Items.ENDER_PEARL), 200);
+        }
         DsfPaperVisuals.playCast(p);
         DsfPaperVisuals.playHit((ServerLevel) p.level(), p.position());
 

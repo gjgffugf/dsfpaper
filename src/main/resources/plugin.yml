@@ -9,9 +9,15 @@ commands:
   dsf:
     description: 符咒主命令
     aliases: [talisman]
-    usage: /dsf <track|give|help>
+    usage: /dsf <track|give|debug|help>
+  ds:
+    description: 符咒调试命令
+    usage: /ds debug
 
 permissions:
   dsf.give:
     description: 允许发放符咒
+    default: op
+  dsf.debug:
+    description: 允许切换调试模式（仅 OP）
     default: op

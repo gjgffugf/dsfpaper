@@ -360,8 +360,10 @@ public final class StunManager implements Listener {
     /** 单发：任意堆叠数都可用，只消耗 1 张，进入 10 秒冷却 */
     private void fireSingle(Player p) {
         long now = System.currentTimeMillis();
+        boolean freeCd = plugin.noCooldown(p);
+        boolean freeUse = plugin.noConsume(p);
         Long cd = cooldown.get(p.getUniqueId());
-        if (cd != null && now < cd) {
+        if (!freeCd && cd != null && now < cd) {
             p.sendActionBar(Component.text(
                     "符咒冷却 " + String.format("%.1fs", (cd - now) / 1000.0))
                     .color(NamedTextColor.GRAY));
@@ -370,9 +372,11 @@ public final class StunManager implements Listener {
         ItemStack item = p.getInventory().getItemInMainHand();
         if (!plugin.items().isStun(item) || item.getAmount() <= 0) return;
 
-        DsfPaperPlugin.consumeOne(p, item);
-        cooldown.put(p.getUniqueId(), now + plugin.stunCooldown() * 1000L);
-        p.setCooldown(Material.ENDER_PEARL, plugin.stunCooldown() * 20); // 末影珍珠冷却读条
+        if (!freeUse) DsfPaperPlugin.consumeOne(p, item);
+        if (!freeCd) {
+            cooldown.put(p.getUniqueId(), now + plugin.stunCooldown() * 1000L);
+            p.setCooldown(Material.ENDER_PEARL, plugin.stunCooldown() * 20); // 末影珍珠冷却读条
+        }
 
         LivingEntity target = plugin.findAimedEntity(p, plugin.range(), true);
         Location dest = target != null ? target.getEyeLocation() : plugin.rayEnd(p,
@@ -386,9 +390,13 @@ public final class StunManager implements Listener {
     private void burst(Player p, int amount) {
         long now = System.currentTimeMillis();
         // 大招与单发并存：即使刚短按过单发进入冷却，长按满 2 秒仍可放大招
-        DsfPaperPlugin.consumeStack(p);
-        cooldown.put(p.getUniqueId(), now + plugin.stunCooldown() * 1000L);
-        p.setCooldown(Material.ENDER_PEARL, plugin.stunCooldown() * 20);
+        boolean freeCd = plugin.noCooldown(p);
+        boolean freeUse = plugin.noConsume(p);
+        if (!freeUse) DsfPaperPlugin.consumeStack(p);
+        if (!freeCd) {
+            cooldown.put(p.getUniqueId(), now + plugin.stunCooldown() * 1000L);
+            p.setCooldown(Material.ENDER_PEARL, plugin.stunCooldown() * 20);
+        }
         plugin.visuals().playCast(p);
         plugin.visuals().playHit(p.getLocation());
 

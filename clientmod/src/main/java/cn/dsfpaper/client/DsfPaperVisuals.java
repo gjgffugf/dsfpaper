@@ -45,6 +45,8 @@ public final class DsfPaperVisuals {
     private static final int GOLD_BRIGHT = 0xFFFFEB78;
     private static final DustParticleOptions DUST = new DustParticleOptions(GOLD, 1.6f);
     private static final DustParticleOptions DUST_BRIGHT = new DustParticleOptions(GOLD_BRIGHT, 2.2f);
+    private static final DustParticleOptions DUST_VIVID =
+            new DustParticleOptions(0xFFFF9A20, 2.6f); // 高饱和金橙，增强光柱鲜艳度
     private static final double PER_TICK = 30.0 / 20.0;
 
     private static final class Beam {
@@ -174,7 +176,7 @@ public final class DsfPaperVisuals {
         for (int i = 0; i < 8; i++) {
             double a = i * Math.PI * 2 / 8;
             s.strips.add(spawnItem(level, s.base));
-            s.vel.add(new Vec3(Math.cos(a) * 0.22, 0.10 + (i % 3) * 0.03, Math.sin(a) * 0.22));
+            s.vel.add(new Vec3(Math.cos(a) * 0.46, 0.18 + (i % 3) * 0.05, Math.sin(a) * 0.46));
         }
         SCATTERS.add(s);
     }
@@ -296,9 +298,9 @@ public final class DsfPaperVisuals {
         b.cur = start;
         b.dir = delta.normalize();
         b.total = total;
-        b.perTick = PER_TICK;
+        b.perTick = PER_TICK * 1.5; // 化魔指发射速度提升 1.5 倍（45 格/秒）
         b.onHit = onHit;
-        for (int i = 0; i < 8; i++) b.strips.add(spawnItem(level, start));
+        for (int i = 0; i < 12; i++) b.strips.add(spawnItem(level, start));
         EX_BEAMS.add(b);
         playCast(caster);
     }
@@ -428,14 +430,15 @@ public final class DsfPaperVisuals {
             Vec3 up = right.cross(b.dir).normalize();
             for (int i = 0; i < b.strips.size(); i++) {
                 double a = b.spin + i * 0.7;
-                Vec3 p = b.cur.add(b.dir.scale(-i * 0.35))
-                        .add(right.scale(Math.cos(a) * 0.18))
-                        .add(up.scale(Math.sin(a) * 0.18));
+                Vec3 p = b.cur.add(b.dir.scale(-i * 0.28))
+                        .add(right.scale(Math.cos(a) * 0.34))
+                        .add(up.scale(Math.sin(a) * 0.34));
                 Display.ItemDisplay d = b.strips.get(i);
                 d.teleportTo(p.x, p.y, p.z);
-                spin(d, (float) a, 1.0f);
+                spin(d, (float) a, 1.35f);
             }
-            goldRing(b.level, b.cur, b.dir, 0.45, b.spin);
+            goldRing(b.level, b.cur, b.dir, 0.75, b.spin);
+            goldRing(b.level, b.cur, b.dir, 0.45, -b.spin * 1.4);
         }
     }
 
@@ -475,24 +478,31 @@ public final class DsfPaperVisuals {
         }
     }
 
-    /** 光柱粗细为 1 格圆形：半径 0.5 的圆周逐层向下延伸 */
+    /** 天降光柱：高 48 格、半径 1 格（2 格粗）的鲜艳金色圆形光束 */
     private static void tickSkyBeams() {
         Iterator<SkyBeam> it = SKY_BEAMS.iterator();
         while (it.hasNext()) {
             SkyBeam s = it.next();
             s.age++;
-            double top = s.base.y + 24;
-            double bottom = top - (top - s.base.y) * Math.min(1.0, s.age / 10.0);
-            for (double y = bottom; y <= top; y += 2.0) {
-                for (int i = 0; i < 10; i++) {
-                    double a = i * Math.PI * 2 / 10;
-                    particle(s.level, DUST_BRIGHT,
-                            new Vec3(s.base.x + Math.cos(a) * 0.5, y, s.base.z + Math.sin(a) * 0.5), 1, 0);
+            double top = s.base.y + 48;
+            double bottom = top - (top - s.base.y) * Math.min(1.0, s.age / 8.0);
+            for (double y = bottom; y <= top; y += 1.2) {
+                for (int ring = 0; ring < 2; ring++) {
+                    double radius = ring == 0 ? 1.0 : 0.55;
+                    for (int i = 0; i < 20; i++) {
+                        double a = i * Math.PI * 2 / 20 + (ring == 0 ? 0 : Math.PI / 20);
+                        particle(s.level, ring == 0
+                                        ? (i % 2 == 0 ? DUST_VIVID : DUST_BRIGHT) : DUST,
+                                new Vec3(s.base.x + Math.cos(a) * radius, y,
+                                        s.base.z + Math.sin(a) * radius), 1, 0);
+                    }
                 }
+                // 中心高亮核
+                particle(s.level, ParticleTypes.END_ROD,
+                        new Vec3(s.base.x, y, s.base.z), 1, 0);
             }
-            particle(s.level, ParticleTypes.END_ROD,
-                    new Vec3(s.base.x, bottom + 0.3, s.base.z), 2, 0.1);
-            if (s.age >= 10) {
+            particle(s.level, DUST_BRIGHT, new Vec3(s.base.x, bottom + 0.3, s.base.z), 6, 0.2);
+            if (s.age >= 8) {
                 playHit(s.level, s.base);
                 if (s.onHit != null) s.onHit.run();
                 it.remove();
@@ -541,7 +551,7 @@ public final class DsfPaperVisuals {
                 s.strips.get(i).teleportTo(p.x, p.y, p.z);
                 spin(s.strips.get(i), (float) (s.age * 0.3 + i), 1.0f);
             }
-            if (s.age >= 14) {
+            if (s.age >= 9) {
                 for (Display.ItemDisplay d : s.strips) d.discard();
                 it.remove();
             }
@@ -621,7 +631,7 @@ public final class DsfPaperVisuals {
         tickBeams();
         tickSpheres();
         tickStunVisuals(now);
-        for (Arrow a : new ArrayList<>(ARROW_TARGETS.values())) drawArrow(a, now);
+        // 箭头指示器已改为客户端固定大小 HUD，这里不再绘制世界内粒子（切换目标会留残影）
         tickTimers(now);
         tickExBeams();
         tickChainFx();
